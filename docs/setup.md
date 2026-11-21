@@ -4,7 +4,7 @@ The short version is in the [README](../README.md#quick-start-recommended). This
 
 Two steps: **(1)** install the adapter for your engine, Unity, Godot or Stride (they are peers; pick the one you use), then **(2)** [connect your AI client](#connecting-an-ai-client) to the AkerMCP server, which is identical for all of them and finds whichever engine is running.
 
-> `setup`, `doctor`, the **Connect** button in Unity and the npm and NuGet launchers arrive with **v1.7.0**. With v1.6.0, download the server and configure the client [by hand](#by-hand).
+> `setup`, `doctor`, the **Connect** button in Unity and the npm and NuGet launchers came with **v1.7.0**. A v1.6.0 or older plugin: download the server and configure the client [by hand](#by-hand).
 
 ## Installing the plugin
 
@@ -19,7 +19,7 @@ Two steps: **(1)** install the adapter for your engine, Unity, Godot or Stride (
 4. Open **Window → AkerMcp**. The plugin starts by itself with the editor and after every recompile (status **Running**; **Start** if you turned that off under **Advanced**). Then click **Connect** next to your AI client: see [From the Unity editor](#from-the-unity-editor-no-terminal).
    *(The server finds the plugin through a lock file and keeps retrying in the background, so either can start first).*
 
-   ![AkerMcp Editor Window](images/AkerMcpView.png)
+   ![Window > AkerMcp after Connect: Claude Code connected, the other AI clients one click away](images/AkerMcpView.png)
 
 ### 1b. Godot Setup
 

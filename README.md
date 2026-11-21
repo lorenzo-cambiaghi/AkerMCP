@@ -1,5 +1,7 @@
 # AkerMCP — Live MCP Server for Unity, Godot 4 & Stride
 
+[![Release](https://img.shields.io/github/v/release/lorenzo-cambiaghi/AkerMCP)](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest)
+[![npm](https://img.shields.io/npm/v/aker-mcp)](https://www.npmjs.com/package/aker-mcp)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-compatible-green.svg)](https://modelcontextprotocol.io)
 [![Engines](https://img.shields.io/badge/engines-Unity%20%7C%20Godot%204%20%7C%20Stride-orange.svg)](#supported-engines)
@@ -22,7 +24,7 @@ AkerMCP is an MCP server that runs on your machine, next to the editor, and lets
 
 - **Real debugging, not just spawning cubes.** `execute` compiles and runs any C# against the live editor, with `using` lines and type declarations hoisted, so a helper class or a MonoBehaviour is written and attached in one call. `take_screenshot` shows the result with the editor's gizmos. `playtest` drives input and evaluates C# assertions at exact moments on the timeline, all inside one call, which is the only way to catch a transient as short as the top of a jump arc.
 - **Generic tools, not one per operation.** Forty-two tools built on reflection and Roslyn instead of a hand-written tool per engine API, layered so the model pays only for what it uses: `core` (14 tools, about 2,300 tokens of definitions), `standard` (27, the default), `full` (42, with sprite and audio authoring, `playtest`, builds and `ui_action`).
-- **One tool set, three engines.** The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here what you learn driving Unity works unchanged in Godot and in Stride Game Studio, which is supported at all.
+- **One tool set, three engines.** The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here what you learn driving Unity works unchanged in Godot and in Stride Game Studio, which those servers do not cover.
 - **Placeholder art and audio, made on your machine.** `create_sprite` turns a JSON shape spec into a PNG sprite, `create_sound` is a full sfxr voice and `create_music` a tracker over it, or over sampled instruments (MIT FluidR3). No cloud service, no account. **[▶ Listen to what it generates](https://lorenzo-cambiaghi.github.io/AkerMCP/audio-samples.html)**.
 - **Set up in one click.** In Unity, **Window → AkerMcp → Connect** installs the server and connects your AI client, with no Node.js, no .NET and no JSON to edit. From any terminal, `setup` does the same for every AI client it finds.
 
@@ -77,11 +79,12 @@ Every ✅ is implemented and was verified live in that engine's editor; the fixe
 ### 2. Connect your AI client
 
 - **In Unity:** open **Window → AkerMcp** and click **Connect** next to your AI client. It downloads the server that matches the plugin (once, about 30 MB) and writes the client's config, keeping a `.aker-backup` copy of the file.
+
+  <img src="docs/images/AkerMcpView.png" alt="Window > AkerMcp: Claude Code connected with one click, the other AI clients one Connect away" width="604">
+
 - **From a terminal, for any engine:** `npx -y aker-mcp@latest setup` (needs Node 18+), or unpack `AkerMcp.Server-<os>-x64.zip` from the release and run `AkerMcp.Server setup`. Both find Claude Code, Claude Desktop, Codex, Cursor, Windsurf, Google Antigravity, Cline and VS Code and connect them; `doctor` then says whether everything is ready.
 
 Restart the AI client and ask it: *"Inspect the scene hierarchy"*. A tree of your scene's objects means it works.
-
-> `setup`, `doctor`, the **Connect** button and the npm launcher arrive with v1.7.0. With v1.6.0, [configure the client by hand](docs/setup.md#by-hand).
 
 ## Connecting an AI Client
 
@@ -93,7 +96,7 @@ The AI client starts the server; it only needs to know where the server is, and 
 
 With more than one editor open, ask the AI to call `engine_status` and pin one by `pid` or project name.
 
-**Updating:** in Unity, **Check for updates** downloads and imports the new plugin, and **Update** next to each AI client moves it to the matching server. An `npx` entry follows new releases by itself. Godot, Stride and the rest: [Updating](docs/setup.md#updating).
+**Updating:** in Unity, **Check for updates** finds a new release and **Update to v…** imports it; then **Update** next to each AI client moves it to the matching server. An `npx` entry follows new releases by itself. Godot, Stride and the rest: [Updating](docs/setup.md#updating).
 
 ## Documentation
 
