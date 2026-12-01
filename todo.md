@@ -203,8 +203,10 @@ Not built:
   The choice is the project's, not the code's: kept on 3.1.12 until it is made.
 - **An `osx-arm64` server build.** A cross-published arm64 apphost is unsigned and macOS kills it;
   it needs a check on the Mac (`codesign -v`) before it is worth shipping.
-- **Splitting `ToolRegistry`** (about 2,500 lines) into modules: worth doing, but as its own change,
-  not mixed with fixes.
+- **A tool's metadata in one place.** `ToolRegistry` is split by domain (`ToolRegistry.<Domain>.cs`: its
+  registrations and handlers), but a tool's description, hints and profile still live in `ToolDocs`,
+  `ToolAnnotationTable` and `ToolProfiles`, which the loopback checks against each other. Moving them next
+  to the registration is the rest of that ticket; `IpcRequestHandler` (about 1,600 lines) is next to split.
 
 ## Known limits, decided rather than pending
 

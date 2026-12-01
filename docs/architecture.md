@@ -152,7 +152,8 @@ AkerMCP/
 │   └── Ipc/                             Named pipe channel, binary framing
 ├── Server/                              AkerMcp.Server (net8.0 console app)
 │   ├── McpServer.cs                     JSON-RPC dispatcher, MCP lifecycle
-│   ├── ToolRegistry.cs                  40 tool registrations, handlers, profile pruning
+│   ├── ToolRegistry.cs                  tool dispatch, profile pruning, helpers the tools share
+│   ├── ToolRegistry.<Domain>.cs         per domain (Scene, Editor, Build, Windows, Play, Playtest...): registrations, handlers
 │   ├── ToolDocs.cs                      every tool description, in one place
 │   ├── ToolProfiles.cs                  core / standard / full
 │   ├── ToolAnnotationTable.cs           the four MCP hints per tool
