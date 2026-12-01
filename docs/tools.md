@@ -15,7 +15,7 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 | `set_property` | core | Set one property by dot path; structs as JSON objects. Undoable on Unity and Stride; on Godot not yet |
 | `set_properties` | standard | Up to 64 `set_property` edits, on one object or many, in one call and one undo step (Unity, Stride). Each edit is reported, ok or its error, and the others still apply. A plugin older than the tool gets them one by one, each its own undo step |
 | `call_method` | core | Invoke a method on a scene object or a static member of a type; string arguments, converted |
-| `query` | core | Find objects by type, name glob or regex, tag or property values |
+| `query` | core | Find objects by type, name glob or regex, tag or property values; on Unity disabled ones too unless `include_inactive: false` |
 | `create` | core | Add an object with a type, name, optional parent and initial properties, with undo |
 | `delete` | core | Remove an object, with undo; `recursive: false` keeps its children |
 | `select` | core | Select an object in the editor; it becomes `selectedObject` in `execute` |
@@ -304,6 +304,12 @@ return string.Join("\n", types);
 
 > **Note:** Each `execute` call is compiled and run independently: variables do **not** persist between calls, so every script must be self-contained. The evaluator runs on Unity's main thread with full Editor API access; `Debug.Log` output produced during the run is captured and returned in the `output` field.
 
+### How scene paths work
+
+A scene path names an object from the root down with forward slashes: `/Environment/Trees/Oak_01`. Siblings that share a name are told apart by their order, from 0: `/Props/Wall[0]`, `/Props/Wall[1]`. A bare `/Props/Wall` is the first of them, so a path written before the index existed still resolves. A name that could be read as an index (`Wall[1]`) or is empty always gets one (`Wall[1][0]`, `[0]`), so every path handed out leads back to its object. Every tool answers with paths in this form, the child lists of `inspect` and the `scene://hierarchy` tree included, and `Find("/Props/Wall[1]")` in an `execute` script takes them too.
+
+On Unity the paths cover every loaded scene, in the Hierarchy's order, and in Play Mode the objects moved to `DontDestroyOnLoad` as well. While Prefab Mode is open they start at the prefab's root, `create` without a parent puts the object under it, and `project://info` says which prefab is open. On Godot sibling names are unique, so a path never needs the index, though one written with it still resolves.
+
 ### How property paths work
 
 Properties are accessed via **dot-notation paths** resolved at runtime through reflection:
@@ -328,7 +334,7 @@ When a property name is ambiguous (e.g. `enabled` exists on multiple components)
 |-----|-------------|
 | `aker://guide` | The usage playbook as markdown: workflow, property paths, `execute` rules, screenshots, recovery. Answered by AkerMCP itself, no engine needed |
 | `scene://hierarchy` | Full scene tree with components listed per object |
-| `project://info` | Engine name/version, project path, active scene |
+| `project://info` | Engine name/version, project path, active scene, and on Unity the prefab open in Prefab Mode |
 | `editor://logs` | Recent console entries |
 | `editor://compile_status` | Compilation status, error/warning counts |
 | `engine://types` | Registered engine type names |

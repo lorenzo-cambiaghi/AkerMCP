@@ -157,9 +157,13 @@ re-reads the last result without compiling again.
 ## Finding your way
 
 Scene paths use forward slashes from the root and are case-sensitive: `/Player`,
-`/Environment/Trees/Oak_01`. When you do not know the path, `query` by name pattern
-(`Player*`), by type (`Camera`) or by tag; the `scene://hierarchy` resource returns the
-whole tree.
+`/Environment/Trees/Oak_01`. Siblings that share a name are told apart by their order,
+from 0: `/Props/Wall[0]`, `/Props/Wall[1]`; a bare `/Props/Wall` is the first. Every tool
+answers with paths in this form, so copy them rather than rebuilding them. On Unity the
+paths cover every loaded scene, and in Prefab Mode they start at the prefab's root
+(`project://info` says when). When you do not know the path, `query` by name pattern
+(`Player*`), by type (`Camera`) or by tag; on Unity it finds disabled objects too. The
+`scene://hierarchy` resource returns the whole tree.
 
 ## When the editor stops answering
 

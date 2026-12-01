@@ -23,18 +23,32 @@ namespace AkerMcp.Unity
 
         public string Name => _go.name;
 
+        /// <summary>
+        /// "/Root/Child", with [i] on a name several siblings share (<see cref="ScenePaths"/>): two Walls under one parent
+        /// used to have the same path, and only the first could be reached.
+        /// </summary>
         public string Path
         {
             get
             {
-                var path = _go.name;
-                var t = _go.transform.parent;
-                while (t != null)
+                var segments = new List<string>();
+                var stageRoot = UnitySceneGraph.PrefabStageRoot();
+                for (var t = _go.transform; t != null; t = t.parent)
                 {
-                    path = t.name + "/" + path;
-                    t = t.parent;
+                    // In Prefab Mode the path starts at the prefab's root, where the walk stops: a UI prefab's root sits
+                    // under the stage's "Canvas (Environment)", which is no part of any path.
+                    if (stageRoot != null && t.gameObject == stageRoot)
+                    {
+                        segments.Add(ScenePaths.Segment(t.gameObject, new[] { stageRoot }, go => go.name));
+                        break;
+                    }
+                    var siblings = t.parent != null
+                        ? UnitySceneGraph.ChildrenOf(t.parent.gameObject)
+                        : UnitySceneGraph.RootSiblingsOf(t.gameObject);
+                    segments.Add(ScenePaths.Segment(t.gameObject, siblings, go => go.name));
                 }
-                return "/" + path;
+                segments.Reverse();
+                return "/" + string.Join("/", segments);
             }
         }
 

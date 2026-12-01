@@ -440,7 +440,7 @@ namespace AkerMcp.Client
                 var result = _inspector.Inspect(node.UnderlyingObject, depth, includeMethods, filter);
                 result.Path = node.Path;
                 result.Components = node.GetComponents().ToList();
-                result.ChildNames = node.Children.Select(c => c.Name).ToList();
+                result.ChildNames = ScenePaths.Segments(node.Children, c => c.Name);
                 return CapInspection(WithWireValues(result));
             }, ct);
         }
@@ -490,7 +490,7 @@ namespace AkerMcp.Client
                     Path = node.Path,
                     Properties = all.Where(p => Matches(p.Name)).ToList(),
                     Components = node.GetComponents().ToList(),
-                    ChildNames = node.Children.Select(c => c.Name).ToList(),
+                    ChildNames = ScenePaths.Segments(node.Children, c => c.Name),
                 };
                 if (includeMethods)
                     result.Methods = node.GetMethods().Where(m => Matches(m.Name)).ToList();
@@ -704,7 +704,8 @@ namespace AkerMcp.Client
                 TypeFilter = args.TryGetProperty("type_filter", out var tf) ? tf.GetString() : null,
                 NamePattern = args.TryGetProperty("name_pattern", out var np) ? np.GetString() : null,
                 Tag = args.TryGetProperty("tag", out var t) ? t.GetString() : null,
-                MaxResults = args.TryGetProperty("max_results", out var mr) ? mr.GetInt32() : _config.MaxQueryResults
+                MaxResults = args.TryGetProperty("max_results", out var mr) ? mr.GetInt32() : _config.MaxQueryResults,
+                IncludeInactive = !args.TryGetProperty("include_inactive", out var ia) || ia.ValueKind != JsonValueKind.False,
             };
 
             filter.MaxResults = Math.Min(filter.MaxResults, _config.MaxQueryResults);
@@ -864,6 +865,8 @@ namespace AkerMcp.Client
                 lines.Add($"Project: {_editorContext.GetProjectPath()}");
                 lines.Add($"Scene: {_editorContext.GetCurrentScenePath() ?? "(none)"}");
                 lines.Add($"Mode: {(_editorContext.IsEditorMode ? "Editor" : "Runtime")}");
+                if (_editorContext is IEditingStage stage && stage.CurrentStage is { } current)
+                    lines.Add($"Editing: {current} (scene paths start at its root)");
             }
 
             return string.Join("\n", lines);
@@ -1134,7 +1137,7 @@ namespace AkerMcp.Client
                         ? $"showing {properties.Count} of {all.Count} properties — read the rest by name with get_property, or use inspect"
                         : null,
                     childCount = node.Children.Count(),
-                    childNames = node.Children.Select(c => c.Name).ToList()
+                    childNames = ScenePaths.Segments(node.Children, c => c.Name)
                 }, _jsonOptions);
             }, ct);
         }
@@ -1348,19 +1351,23 @@ namespace AkerMcp.Client
             return JsonSerializer.Deserialize<JsonElement>(Encoding.UTF8.GetString(request.Payload));
         }
 
+        /// <summary>
+        /// The tree, each node by its path segment (Name[i] where siblings share a name, as in its path), so a path built
+        /// from the tree is the path the tools take.
+        /// </summary>
         private static string RenderTree(IEnumerable<ISceneNode> nodes, int indent)
         {
             var sb = new System.Text.StringBuilder();
-            foreach (var node in nodes)
+            var level = nodes.ToList();
+            var segments = ScenePaths.Segments(level, n => n.Name);
+            for (int i = 0; i < level.Count; i++)
             {
+                var node = level[i];
                 var pad = new string(' ', indent * 2);
                 var components = node.GetComponents().ToList();
                 var compList = string.Join(", ", components.Select(c => c.Name));
-                sb.AppendLine($"{pad}{node.Name}  [{compList}]");
-                foreach (var child in node.Children)
-                {
-                    sb.Append(RenderTree(new[] { child }, indent + 1));
-                }
+                sb.AppendLine($"{pad}{segments[i]}  ({compList})");
+                sb.Append(RenderTree(node.Children, indent + 1));
             }
             return sb.ToString();
         }

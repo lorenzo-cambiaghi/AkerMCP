@@ -24,7 +24,14 @@ namespace AkerMcp.Unity
     {
         public GameObject? selectedObject => Selection.activeGameObject;
 
-        public GameObject? Find(string name) => GameObject.Find(name);
+        /// <summary>
+        /// A scene path as the tools write it ("/Props/Wall[1]": siblings by index, disabled objects, every loaded scene,
+        /// Prefab Mode), or a plain name for GameObject.Find. A path copied from a tool's answer used to come back null here.
+        /// </summary>
+        public GameObject? Find(string name) =>
+            name.StartsWith("/", StringComparison.Ordinal)
+                ? new UnitySceneGraph().GetNode(name)?.UnderlyingObject as GameObject
+                : GameObject.Find(name);
 
         public T[] FindAll<T>() where T : UnityEngine.Object
             => UnityEngine.Object.FindObjectsByType<T>(FindObjectsSortMode.None);

@@ -59,7 +59,7 @@ namespace AkerMcp.StrideAdapter
             }
         }
 
-        private static IEnumerable<Entity> RootEntities()
+        internal static IEnumerable<Entity> RootEntities()
             => RootEntitiesProvider?.Invoke() ?? Array.Empty<Entity>();
 
         public IEnumerable<ISceneNode> GetRootNodes()
@@ -135,29 +135,11 @@ namespace AkerMcp.StrideAdapter
                     yield return descendant;
         }
 
-        private static Entity? FindByPath(string? path)
-        {
-            if (string.IsNullOrEmpty(path)) return null;
-            var parts = path.TrimStart('/').Split('/');
-            if (parts.Length == 0) return null;
+        // Name[i] for the i-th of several siblings with one name, as every engine writes it (ScenePaths).
+        private static Entity? FindByPath(string? path) =>
+            ScenePaths.Resolve(path, RootEntities(), StrideSceneNode.NameOf, ChildEntities);
 
-            Entity? current = null;
-            IEnumerable<Entity> level = RootEntities();
-            foreach (var part in parts)
-            {
-                if (string.IsNullOrEmpty(part)) continue;
-                current = null;
-                foreach (var e in level)
-                {
-                    if (e.Name == part) { current = e; break; }
-                }
-                if (current == null) return null;
-                level = ChildEntities(current);
-            }
-            return current;
-        }
-
-        private static IEnumerable<Entity> ChildEntities(Entity entity)
+        internal static IEnumerable<Entity> ChildEntities(Entity entity)
         {
             foreach (var childTransform in entity.Transform.Children)
                 yield return childTransform.Entity;

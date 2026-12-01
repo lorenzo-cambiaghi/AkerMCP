@@ -22,19 +22,24 @@ namespace AkerMcp.Unity
             return new UnitySceneNode(go);
         }
 
-        public IEnumerable<ISceneNode> GetRootNodes()
-        {
-            var scene = SceneManager.GetActiveScene();
-            foreach (var go in scene.GetRootGameObjects())
-                yield return new UnitySceneNode(go);
-        }
+        public IEnumerable<ISceneNode> GetRootNodes() => RootObjects().Select(go => (ISceneNode)new UnitySceneNode(go));
 
+        /// <summary>
+        /// Objects matching the filter, inactive ones included unless the filter says otherwise: an object switched off is
+        /// still one the model may need to find (and switch on). In Prefab Mode, the prefab's objects.
+        /// </summary>
         public IEnumerable<ISceneNode> Query(QueryFilter filter)
         {
-            var allObjects = Object.FindObjectsByType<GameObject>(FindObjectsInactive.Exclude, FindObjectsSortMode.None);
-            int count = 0;
+            // Before enumerating: CompareTag throws on a tag the project does not define, and it used to surface as an
+            // exception from the middle of the query.
+            if (filter.Tag != null) RequireDefinedTag(filter.Tag);
+            return QueryCore(filter);
+        }
 
-            foreach (var go in allObjects)
+        private IEnumerable<ISceneNode> QueryCore(QueryFilter filter)
+        {
+            int count = 0;
+            foreach (var go in SceneObjects(filter.IncludeInactive))
             {
                 if (count >= filter.MaxResults) yield break;
 
@@ -77,6 +82,10 @@ namespace AkerMcp.Unity
         /// gave an empty GameObject named after it, a missing parent put the object at the scene root, and both were
         /// reported as "created" — so the caller went on configuring a component that did not exist.
         /// </para>
+        /// <para>
+        /// In Prefab Mode an object without a parent goes under the prefab's root: a root of its own would sit in the
+        /// stage's scene outside the prefab and be lost when the stage closes.
+        /// </para>
         /// </summary>
         public ISceneNode CreateNode(string type, string? name, string? parentPath)
         {
@@ -86,8 +95,12 @@ namespace AkerMcp.Unity
             {
                 var parentObject = FindByPath(parentPath)
                     ?? throw new System.InvalidOperationException(
-                        $"Parent '{parentPath}' not found in the active scene; nothing was created.");
+                        $"Parent '{parentPath}' not found; nothing was created.");
                 parent = parentObject.transform;
+            }
+            else if (PrefabStageRoot() is { } stageRoot)
+            {
+                parent = stageRoot.transform;
             }
 
             GameObject go;
@@ -164,42 +177,114 @@ namespace AkerMcp.Unity
             return true;
         }
 
-        public int GetTotalNodeCount()
+        public int GetTotalNodeCount() => SceneObjects(includeInactive: true).Count();
+
+        // ---- what paths start from ----
+
+        /// <summary>
+        /// The objects every path starts from, in the Hierarchy's order: the prefab's root while Prefab Mode is open (the
+        /// scene behind it is not what is being edited); otherwise the roots of every loaded scene, then, in Play Mode,
+        /// those moved to DontDestroyOnLoad. Only the active scene used to count: an object in an additive scene or a
+        /// persistent manager could be found by query and then not inspected.
+        /// </summary>
+        internal static List<GameObject> RootObjects()
         {
-            return Object.FindObjectsByType<GameObject>(FindObjectsInactive.Exclude, FindObjectsSortMode.None).Length;
+            var stageRoot = PrefabStageRoot();
+            if (stageRoot != null) return new List<GameObject> { stageRoot };
+
+            var roots = LoadedSceneRoots();
+            if (Application.isPlaying) roots.AddRange(DontDestroyOnLoadRoots());
+            return roots;
         }
 
-        private static GameObject? FindByPath(string? path)
+        /// <summary>
+        /// The roots a root object is counted among, for its [i]: the loaded scenes' roots come first in
+        /// <see cref="RootObjects"/>, so their indices do not depend on DontDestroyOnLoad, and only a root that lives there
+        /// pays for finding the others.
+        /// </summary>
+        internal static IEnumerable<GameObject> RootSiblingsOf(GameObject root)
         {
-            if (string.IsNullOrEmpty(path)) return null;
+            var stageRoot = PrefabStageRoot();
+            if (stageRoot != null && stageRoot == root) return new[] { root };
+            return IsDontDestroyOnLoad(root.scene) ? RootObjects() : LoadedSceneRoots();
+        }
 
-            var cleanPath = path!.TrimStart('/'); // Unity's IsNullOrEmpty carries no [NotNullWhen]
-            var parts = cleanPath.Split('/');
+        internal static IEnumerable<GameObject> ChildrenOf(GameObject go)
+        {
+            var t = go.transform;
+            for (int i = 0; i < t.childCount; i++)
+                yield return t.GetChild(i).gameObject;
+        }
 
-            var scene = SceneManager.GetActiveScene();
-            var roots = scene.GetRootGameObjects();
+        public static GameObject? PrefabStageRoot()
+        {
+#if UNITY_EDITOR
+            var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+            if (stage != null && stage.prefabContentsRoot != null) return stage.prefabContentsRoot;
+#endif
+            return null;
+        }
 
-            var root = roots.FirstOrDefault(r => r.name == parts[0]);
-            if (root == null) return null;
-
-            var current = root;
-            for (int i = 1; i < parts.Length; i++)
+        private static List<GameObject> LoadedSceneRoots()
+        {
+            var roots = new List<GameObject>();
+            for (int i = 0; i < SceneManager.sceneCount; i++)
             {
-                Transform? child = null;
-                for (int j = 0; j < current.transform.childCount; j++)
-                {
-                    var c = current.transform.GetChild(j);
-                    if (c.name == parts[i])
-                    {
-                        child = c;
-                        break;
-                    }
-                }
-                if (child == null) return null;
-                current = child.gameObject;
+                var scene = SceneManager.GetSceneAt(i);
+                if (scene.isLoaded) roots.AddRange(scene.GetRootGameObjects());
             }
+            return roots;
+        }
 
-            return current;
+        private static Scene _dontDestroyOnLoad;
+        private static int _dontDestroyOnLoadSearchedFrame = -1;
+
+        /// <summary>
+        /// DontDestroyOnLoad's roots, in sibling order. The scene has no handle a script can ask for: it is found once
+        /// through an object living in it, and its handle kept for the play session. Until something moves there the search
+        /// runs at most once a frame: a query's fifty paths or a batch's sixty-four lookups share one scan of the world.
+        /// </summary>
+        private static IEnumerable<GameObject> DontDestroyOnLoadRoots()
+        {
+            if (_dontDestroyOnLoad.IsValid() && _dontDestroyOnLoad.isLoaded) return _dontDestroyOnLoad.GetRootGameObjects();
+            if (_dontDestroyOnLoadSearchedFrame == Time.frameCount) return System.Array.Empty<GameObject>();
+            _dontDestroyOnLoadSearchedFrame = Time.frameCount;
+            var resident = Object.FindObjectsByType<GameObject>(FindObjectsInactive.Include, FindObjectsSortMode.None)
+                .FirstOrDefault(go => IsDontDestroyOnLoad(go.scene));
+            if (resident == null) return System.Array.Empty<GameObject>();
+            _dontDestroyOnLoad = resident.scene;
+            return _dontDestroyOnLoad.GetRootGameObjects();
+        }
+
+        // Its own name, no build index, and not one of the scenes SceneManager lists (a user scene could share the name).
+        private static bool IsDontDestroyOnLoad(Scene scene)
+        {
+            if (!scene.IsValid() || scene.buildIndex != -1 || scene.name != "DontDestroyOnLoad") return false;
+            for (int i = 0; i < SceneManager.sceneCount; i++)
+                if (SceneManager.GetSceneAt(i) == scene) return false;
+            return true;
+        }
+
+        /// <summary>Every object a query looks at: the prefab's in Prefab Mode, otherwise those of the loaded scenes and DontDestroyOnLoad.</summary>
+        private static IEnumerable<GameObject> SceneObjects(bool includeInactive)
+        {
+            var stageRoot = PrefabStageRoot();
+            if (stageRoot != null)
+                return stageRoot.GetComponentsInChildren<Transform>(includeInactive).Select(t => t.gameObject);
+            return Object.FindObjectsByType<GameObject>(includeInactive ? FindObjectsInactive.Include : FindObjectsInactive.Exclude, FindObjectsSortMode.None)
+                .Where(go => go.scene.IsValid() && (go.hideFlags & HideFlags.HideInHierarchy) == 0);
+        }
+
+        private static GameObject? FindByPath(string? path) =>
+            ScenePaths.Resolve(path, RootObjects(), go => go.name, ChildrenOf);
+
+        private static void RequireDefinedTag(string tag)
+        {
+#if UNITY_EDITOR
+            var tags = UnityEditorInternal.InternalEditorUtility.tags;
+            if (!tags.Contains(tag))
+                throw new System.ArgumentException($"Tag '{tag}' is not defined in this project. Its tags: {string.Join(", ", tags)}.");
+#endif
         }
 
         private static string WildcardToRegex(string pattern)

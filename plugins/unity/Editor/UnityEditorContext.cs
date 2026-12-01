@@ -12,7 +12,7 @@ using LogEntry = AkerMcp.Shared.Abstraction.LogEntry;
 
 namespace AkerMcp.Unity
 {
-    public class UnityEditorContext : IEditorContext
+    public class UnityEditorContext : IEditorContext, IEditingStage
     {
         private readonly List<LogEntry> _logBuffer = new List<LogEntry>();
         // Appends come from the main thread (and, through the log handler, from any thread that logs); get_console_logs
@@ -87,6 +87,16 @@ namespace AkerMcp.Unity
             if (node == null) return;
             UnityUndoGroup.BeginChange("MCP: Select"); // Unity records a selection change in Undo
             Selection.activeGameObject = node.UnderlyingObject as GameObject;
+        }
+
+        /// <summary>Prefab Mode, when it is open: scene paths then start at the prefab's root (UnitySceneGraph.RootObjects).</summary>
+        public string? CurrentStage
+        {
+            get
+            {
+                var stage = UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage();
+                return stage != null && stage.prefabContentsRoot != null ? $"Prefab Mode, {stage.assetPath}" : null;
+            }
         }
 
         public string? GetCurrentScenePath()

@@ -1,5 +1,6 @@
 #nullable enable
 
+using System;
 using System.IO;
 using UnityEngine;
 using UnityEditor;
@@ -33,8 +34,12 @@ namespace AkerMcp.Unity
                 GameObject? host = null;
                 if (!string.IsNullOrEmpty(req.ScenePath))
                 {
+                    // A path that names nothing is an error: a new object at the scene root, reported as placed where
+                    // asked, is how a typo used to go unnoticed.
                     var node = new UnitySceneGraph().GetNode(req.ScenePath!);
-                    host = node?.UnderlyingObject as GameObject;
+                    host = node?.UnderlyingObject as GameObject
+                        ?? throw new InvalidOperationException(
+                            $"Object not found: {req.ScenePath}. The clip was imported to {assetPath}; nothing was placed.");
                 }
                 if (host == null)
                 {
@@ -42,6 +47,9 @@ namespace AkerMcp.Unity
                     host = new GameObject(safeName);
                     if (req.PosX.HasValue || req.PosY.HasValue || req.PosZ.HasValue)
                         host.transform.position = new Vector3(req.PosX ?? 0f, req.PosY ?? 0f, req.PosZ ?? 0f);
+                    // In Prefab Mode, inside the prefab: at the root of the stage's scene it would be outside it, and lost.
+                    var stageRoot = UnitySceneGraph.PrefabStageRoot();
+                    if (stageRoot != null) host.transform.SetParent(stageRoot.transform, true);
                     Undo.RegisterCreatedObjectUndo(host, "Create Audio Source");
                 }
 

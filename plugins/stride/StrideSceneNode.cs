@@ -23,20 +23,22 @@ namespace AkerMcp.StrideAdapter
 
         public StrideSceneNode(Entity entity) => _entity = entity;
 
-        public string Name => _entity.Name ?? "Entity";
+        public string Name => NameOf(_entity);
+
+        internal static string NameOf(Entity entity) => entity.Name ?? "Entity";
         public string TypeName => nameof(Entity);
         public object UnderlyingObject => _entity;
 
+        /// <summary>"/Root/Child", with [i] on a name several sibling entities share (<see cref="ScenePaths"/>).</summary>
         public string Path
         {
             get
             {
                 var names = new List<string>();
-                var t = _entity.Transform;
-                while (t != null)
+                for (var t = _entity.Transform; t != null; t = t.Parent)
                 {
-                    names.Insert(0, t.Entity.Name ?? "Entity");
-                    t = t.Parent;
+                    var siblings = t.Parent != null ? StrideSceneGraph.ChildEntities(t.Parent.Entity) : StrideSceneGraph.RootEntities();
+                    names.Insert(0, ScenePaths.Segment(t.Entity, siblings, NameOf));
                 }
                 return "/" + string.Join("/", names);
             }

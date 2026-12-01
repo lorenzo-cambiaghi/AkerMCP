@@ -28,6 +28,7 @@ namespace AkerMcp.Loopback
         {
             Overloads(check);
             Paths(check);
+            ScenePathsShared(check);
             Lookup(check);
             Serializer(check);
             Splitter(check);
@@ -167,6 +168,48 @@ namespace AkerMcp.Loopback
             var copy = Fails(() => resolver.Set(particles, "bounds.x", "5"));
             check("one that hands out a plain copy is an error, not a success that changed nothing",
                 copy.Contains("read-only") && copy.Contains("copy"), copy);
+        }
+
+        // ---- ScenePaths: Name[i] for siblings sharing a name, every engine ----
+        private static void ScenePathsShared(Action<string, bool, string?> check)
+        {
+            var props = new SpNode("Props", new SpNode("Wall"), new SpNode("Wall"), new SpNode("Door"), new SpNode(""));
+            var tricky = new SpNode("Tricky", new SpNode("Wall"), new SpNode("Wall"), new SpNode("Wall[1]"));
+            var roots = new List<SpNode> { props, new SpNode("Props"), new SpNode("Wall[1]"), new SpNode("Solo"), tricky };
+            SpNode? At(string path) => ScenePaths.Resolve(path, roots, n => n.Name, n => n.Children);
+
+            check("siblings sharing a name are Name[0], Name[1]; a bare name is the first; an index past them, or not a number, is nothing",
+                At("/Props/Wall[1]") == props.Children[1] && At("/Props/Wall[0]") == props.Children[0] && At("/Props/Wall") == props.Children[0]
+                && At("/Props[1]") == roots[1] && At("/Props/Wall[2]") == null && At("/Props/Wall[x]") == null && At("/Nobody") == null,
+                null);
+            check("a name that looks like an index gets one of its own (Wall[1][0]), and an older path to it still resolves when no second Wall is there",
+                ScenePaths.Segment(roots[2], roots, n => n.Name) == "Wall[1][0]" && At("/Wall[1][0]") == roots[2] && At("/Wall[1]") == roots[2], null);
+            check("a child with no name is [0], never the parent: '/Props[0]/' used to name Props, and delete would have taken it",
+                ScenePaths.Segment(props.Children[3], props.Children, n => n.Name) == "[0]" && At("/Props[0]/[0]") == props.Children[3]
+                && At("/Props[0]/") == props, null);
+
+            // Every node's path, built the way the engines build it, leads back to that node; the one-pass list agrees.
+            var all = new List<(SpNode node, string path)>();
+            var listsAgree = true;
+            void Walk(IList<SpNode> level, string prefix)
+            {
+                var segments = ScenePaths.Segments(level, x => x.Name);
+                for (int i = 0; i < level.Count; i++)
+                {
+                    var segment = ScenePaths.Segment(level[i], level, x => x.Name);
+                    listsAgree &= segment == segments[i];
+                    var path = prefix + "/" + segment;
+                    all.Add((level[i], path));
+                    Walk(level[i].Children, path);
+                }
+            }
+            Walk(roots, "");
+            var wrong = all.Where(e => At(e.path) != e.node).Select(e => e.path).ToList();
+            check("every path a node gets resolves back to that node (Wall, Wall and a literal Wall[1] as siblings too), and a child list names them alike",
+                wrong.Count == 0 && listsAgree && all.Select(e => e.path).SequenceEqual(new[]
+                    { "/Props[0]", "/Props[0]/Wall[0]", "/Props[0]/Wall[1]", "/Props[0]/Door", "/Props[0]/[0]", "/Props[1]", "/Wall[1][0]", "/Solo",
+                      "/Tricky", "/Tricky/Wall[0]", "/Tricky/Wall[1]", "/Tricky/Wall[1][0]" }),
+                string.Join(", ", all.Select(e => e.path)) + " | wrong: " + string.Join(", ", wrong));
         }
 
         // ---- ReflectionCache: one member where GetProperty(name, IgnoreCase) threw AmbiguousMatchException ----
@@ -517,6 +560,14 @@ namespace AkerMcp.Loopback
                 return Shared;
             }
         }
+    }
+
+    /// <summary>A scene node for ScenePaths: a name and children, compared by reference as engine objects are.</summary>
+    public sealed class SpNode
+    {
+        public readonly string Name;
+        public readonly List<SpNode> Children;
+        public SpNode(string name, params SpNode[] children) { Name = name; Children = children.ToList(); }
     }
 
     /// <summary>

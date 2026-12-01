@@ -10,6 +10,9 @@ namespace AkerMcp.Shared.Abstraction
         public Dictionary<string, object?>? PropertyFilter { get; set; }
         public string? Tag { get; set; }
         public int MaxResults { get; set; } = 50;
+
+        /// <summary>Whether inactive (hidden, disabled) objects match too. On by default: an object switched off is still one the model may need to find.</summary>
+        public bool IncludeInactive { get; set; } = true;
     }
 
     public class PropertyDescriptor

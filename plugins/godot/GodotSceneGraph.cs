@@ -190,17 +190,15 @@ namespace AkerMcp.GodotAdapter
 
             // The first segment may be the scene root's own name (e.g. "/Main/Player")
             // or omitted (e.g. "/Player" relative to the root).
-            int startIndex = root.Name.ToString().Equals(parts[0]) ? 1 : 0;
+            int startIndex = ScenePaths.Child(new[] { root }, parts[0], n => n.Name.ToString()) != null ? 1 : 0;
 
             Node current = root;
             for (int i = startIndex; i < parts.Length; i++)
             {
                 if (string.IsNullOrEmpty(parts[i])) continue;
-                Node? child = null;
-                foreach (Node c in current.GetChildren())
-                {
-                    if (c.Name.ToString() == parts[i]) { child = c; break; }
-                }
+                // Godot keeps sibling names unique, so a path never needs the [i] other engines write for a shared name;
+                // the shared rule still reads it, so a path written for any engine resolves here.
+                var child = ScenePaths.Child(current.GetChildren(), parts[i], n => n.Name.ToString());
                 if (child == null) return null;
                 current = child;
             }

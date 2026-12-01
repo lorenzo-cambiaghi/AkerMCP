@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.IO;
 using UnityEngine;
 using UnityEditor;
@@ -59,14 +60,16 @@ namespace AkerMcp.Unity
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = sprite;
 
-                if (!string.IsNullOrEmpty(req.ScenePath))
-                {
-                    var parent = GameObject.Find(req.ScenePath);
-                    if (parent != null) go.transform.SetParent(parent.transform, false);
-                }
+                // The parent through the scene graph, as every tool resolves a path: GameObject.Find knew neither Name[i]
+                // nor an inactive parent, nor Prefab Mode.
+                var parent = !string.IsNullOrEmpty(req.ScenePath)
+                    ? new UnitySceneGraph().GetNode(req.ScenePath!)?.UnderlyingObject as GameObject
+                      ?? throw new InvalidOperationException($"Parent not found: {req.ScenePath}. The sprite was imported to {assetPath}; nothing was placed.")
+                    : UnitySceneGraph.PrefabStageRoot();
+                if (parent != null) go.transform.SetParent(parent.transform, false);
                 go.transform.position = new Vector3(req.PosX ?? 0f, req.PosY ?? 0f, req.PosZ ?? 0f);
                 Undo.RegisterCreatedObjectUndo(go, "Create Sprite Placeholder");
-                nodePath = GetScenePath(go.transform);
+                nodePath = new UnitySceneNode(go).Path;
             }
 
             return new SpriteImportResult
@@ -84,13 +87,6 @@ namespace AkerMcp.Unity
             foreach (var c in Path.GetInvalidFileNameChars())
                 name = name.Replace(c, '_');
             return string.IsNullOrWhiteSpace(name) ? "sprite" : name;
-        }
-
-        private static string GetScenePath(Transform t)
-        {
-            var path = "/" + t.name;
-            while (t.parent != null) { t = t.parent; path = "/" + t.name + path; }
-            return path;
         }
     }
 }

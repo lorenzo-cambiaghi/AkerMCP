@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Reflection;
 using AkerMcp.Shared.Abstraction;
 using AkerMcp.Unity;
@@ -61,6 +62,10 @@ public static class AkerMcpEditorChecks
             Section(AValueThatDoesNotFitLeavesNoCopy);
             Section(ParticleSystemModulesTakeTheWrite);
             Section(PrefabInstanceEditSurvivesReload);
+            Section(SiblingsWithOneNameAreReachedApart);
+            Section(PathsCoverEveryLoadedScene);
+            Section(QueryFindsDisabledObjectsAndRefusesUnknownTags);
+            Section(PrefabModePathsStartAtThePrefab);
             Section(FailedWriteLeavesNoUndoStep);
         }
         catch (Exception ex)
@@ -359,6 +364,114 @@ public static class AkerMcpEditorChecks
             "a script field edit on a prefab instance survives save and reload");
         Check(reloaded != null && reloaded.GetComponent<BoxCollider>().size == new Vector3(3, 3, 3),
             "a native property edit on a prefab instance survives save and reload");
+    }
+
+    /// <summary>Two Walls under one parent used to have one path, and the second could not be reached at all.</summary>
+    private static void SiblingsWithOneNameAreReachedApart()
+    {
+        var graph = new UnitySceneGraph();
+        Request(() => graph.CreateNode("GameObject", "Props", null));
+        Request(() => graph.CreateNode("Cube", "Wall", "/Props"));
+        Request(() => graph.CreateNode("Cube", "Wall", "/Props"));
+        var walls = GameObject.Find("Props").transform;
+        var first = walls.GetChild(0).gameObject;
+        var second = walls.GetChild(1).gameObject;
+
+        Check(new UnitySceneNode(first).Path == "/Props/Wall[0]" && new UnitySceneNode(second).Path == "/Props/Wall[1]",
+            $"two siblings named Wall get /Props/Wall[0] and /Props/Wall[1] ({new UnitySceneNode(second).Path})");
+        Request(() => Node("/Props/Wall[1]").SetProperty("position", new Vector3(9, 0, 0)));
+        Check(second.transform.position.x == 9f && first.transform.position.x == 0f, "an edit through Wall[1] reaches the second, not the first");
+        Check(Node("/Props/Wall").UnderlyingObject == (object)first, "a bare /Props/Wall is the first, as before");
+        Check(new ScriptGlobals().Find("/Props/Wall[1]") == second, "execute's Find takes the same path, index included");
+        Request(() => graph.DeleteNode("/Props/Wall[1]"));
+        Check(first != null && second == null && new UnitySceneNode(first).Path == "/Props/Wall", "deleting Wall[1] leaves the first, whose path is plain again");
+    }
+
+    /// <summary>Only the active scene used to count: an object in an additive scene was found by query and then not reachable.</summary>
+    private static void PathsCoverEveryLoadedScene()
+    {
+        var main = SceneManager.GetActiveScene();
+        var extra = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+        try
+        {
+            var go = new GameObject("InTheOtherScene");
+            SceneManager.MoveGameObjectToScene(go, extra);
+            SceneManager.SetActiveScene(main);
+            var node = new UnitySceneGraph().GetNode("/InTheOtherScene");
+            Check(node != null && node.UnderlyingObject == (object)go, "an object at the root of an additive scene is reached by its path");
+            var found = new UnitySceneGraph().Query(new QueryFilter { NamePattern = "InTheOtherScene" }).ToList();
+            Check(found.Count == 1 && found[0].Path == "/InTheOtherScene", "query finds it with the path that reaches it");
+        }
+        finally
+        {
+            EditorSceneManager.CloseScene(extra, removeScene: true);
+        }
+    }
+
+    private static void QueryFindsDisabledObjectsAndRefusesUnknownTags()
+    {
+        Request(() => new UnitySceneGraph().CreateNode("Cube", "Switched", null));
+        Request(() => Node("/Switched").SetProperty("activeSelf", false));
+        var graph = new UnitySceneGraph();
+        Check(graph.Query(new QueryFilter { NamePattern = "Switched" }).Count() == 1, "query finds a disabled object by default");
+        Check(!graph.Query(new QueryFilter { NamePattern = "Switched", IncludeInactive = false }).Any(), "... and leaves it out with include_inactive false");
+
+        string error = null;
+        try { graph.Query(new QueryFilter { Tag = "NoSuchTagAnywhere" }).ToList(); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error != null && error.Contains("not defined") && error.Contains("Untagged"), "a tag the project does not define is an error naming the tags it has" + (error != null ? "" : ": none"));
+    }
+
+    /// <summary>In Prefab Mode the scene behind is not what is being edited: paths start at the prefab's root.</summary>
+    private static void PrefabModePathsStartAtThePrefab()
+    {
+        var source = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        PrefabUtility.SaveAsPrefabAsset(source, Folder + "/Staged.prefab");
+        Object.DestroyImmediate(source);
+
+        var stage = UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(Folder + "/Staged.prefab");
+        if (stage == null) { Debug.Log("[checks] SKIP Prefab Mode: the stage does not open in batchmode"); return; }
+        try
+        {
+            var graph = new UnitySceneGraph();
+            var roots = graph.GetRootNodes().ToList();
+            Check(roots.Count == 1 && roots[0].Path == "/Staged", $"in Prefab Mode the only root is the prefab's ({string.Join(", ", roots.Select(r => r.Path))})");
+            var created = Request(() => graph.CreateNode("Cube", "Inner", null));
+            Check(created.Path == "/Staged/Inner", "create without a parent puts the object under the prefab's root: " + created.Path);
+            Check((new UnityEditorContext().CurrentStage ?? "").Contains("Staged.prefab"), "the editor reports Prefab Mode and which prefab");
+        }
+        finally
+        {
+            UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+        }
+        Check(UnityEditor.SceneManagement.PrefabStageUtility.GetCurrentPrefabStage() == null && new UnitySceneGraph().GetNode("/Props") != null,
+            "back in the scene, paths reach the scene again");
+
+        // A UI prefab: the stage puts its root under a "Canvas (Environment)" of its own, which is no part of a path.
+        var panel = new GameObject("Panel", typeof(RectTransform));
+        new GameObject("Button", typeof(RectTransform)).transform.SetParent(panel.transform, false);
+        PrefabUtility.SaveAsPrefabAsset(panel, Folder + "/Panel.prefab");
+        Object.DestroyImmediate(panel);
+        var uiStage = UnityEditor.SceneManagement.PrefabStageUtility.OpenPrefab(Folder + "/Panel.prefab");
+        if (uiStage == null) { Debug.Log("[checks] SKIP UI Prefab Mode: the stage does not open in batchmode"); return; }
+        try
+        {
+            // The GUI editor reparents a UI prefab's root under a "Canvas (Environment)"; batchmode does not, so it is
+            // done here the same way, to check that paths stop at the prefab's root.
+            if (uiStage.prefabContentsRoot.transform.parent == null)
+            {
+                var environment = new GameObject("Canvas (Environment)", typeof(RectTransform));
+                SceneManager.MoveGameObjectToScene(environment, uiStage.scene);
+                uiStage.prefabContentsRoot.transform.SetParent(environment.transform, false);
+            }
+            var button = new UnitySceneGraph().GetNode("/Panel/Button");
+            Check(button != null && button.Path == "/Panel/Button",
+                "in a UI prefab's Prefab Mode paths start at the prefab's root, and lead back to their object: " + (button?.Path ?? "not found"));
+        }
+        finally
+        {
+            UnityEditor.SceneManagement.StageUtility.GoToMainStage();
+        }
     }
 
     private static void FailedWriteLeavesNoUndoStep()

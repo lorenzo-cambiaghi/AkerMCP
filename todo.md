@@ -94,6 +94,10 @@ Not covered yet:
 - [ ] **Ctrl+Z from the keyboard in an open editor**, and the Edit menu's label. `Undo.PerformUndo`
       is the same operation, but it has only been driven from the checks.
 - [ ] **Play Mode.** `set_property` records undo there too, and it only marks assets changed.
+- [ ] **DontDestroyOnLoad paths.** They join the roots in Play Mode, which batchmode does not enter: the
+      siblings `Name[i]`, additive scenes, Prefab Mode, disabled objects in `query` and an undefined tag are
+      checked; a persistent manager is not. Stride's and Godot's paths use the same rule (`ScenePaths`) and
+      compile; neither has run it in its editor.
 
 ## The `upm` branch: tried against a local remote, not yet published
 
@@ -158,8 +162,6 @@ Not built:
 - **Builds off the editor thread.** `IBuildManager.Build` is synchronous and called on the main
   thread, so a Godot export or a Stride build holds the editor (Stride now pumps the dispatcher
   meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.
-- **Unity paths:** siblings with the same name, Prefab Mode, multi-scene and DontDestroyOnLoad.
-  Each changes the path format the tools share, so it is one design for all engines.
 - **New tools from the plan** — `search_assets`, `take_screenshot` with `focus_object` — and an
   editor panel with an activity feed and a kill switch. Features, not fixes. (`set_properties` is built:
   one undo step on Unity, checked in a 6000.6 editor; on Stride an outer Quantum transaction, compiled
