@@ -33,6 +33,20 @@ namespace AkerMcp.Client
         private readonly IAgentConsent? _agentConsent;
         private readonly IAssetSearch? _assetSearch;
         private readonly ToolActivityLog? _activityLog;
+
+        // Requests that can be stopped while they run, by connection and id: each server numbers its requests from 1,
+        // and several can be connected, so an id alone let one server's cancel stop another's build.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(object connection, int id), CancellationTokenSource> _cancellable =
+            new System.Collections.Concurrent.ConcurrentDictionary<(object, int), CancellationTokenSource>();
+
+        // A cancel that arrived before its request registered: the two are handled on separate tasks, in no set order,
+        // and a cancel answered "not running" let the build it was meant for run on. Kept a minute, then forgotten.
+        private readonly System.Collections.Concurrent.ConcurrentDictionary<(object connection, int id), DateTime> _earlyCancels =
+            new System.Collections.Concurrent.ConcurrentDictionary<(object, int), DateTime>();
+        private static readonly TimeSpan EarlyCancelMemory = TimeSpan.FromMinutes(1);
+
+        // The connection of a request handed in without one (tests, adapters calling the handler directly).
+        private static readonly object NoConnection = new object();
         private readonly IEngineCapabilities _capabilities;
         private readonly IMainThreadDispatcher _dispatcher;
         private readonly PropertyPathResolver _pathResolver;
@@ -118,10 +132,15 @@ namespace AkerMcp.Client
         /// Every request goes through here: the engine's consent first (Pause AI declines everything, read-only declines what
         /// changes something), then the request, then a line in the activity log the editor shows.
         /// </summary>
-        public async Task<IpcResponse> HandleRequest(IpcRequest request, CancellationToken ct)
+        public Task<IpcResponse> HandleRequest(IpcRequest request, CancellationToken ct) => HandleRequest(request, ct, null);
+
+        /// <param name="connection">
+        /// The pipe connection the request came on: a cancel_request reaches only the requests of its own connection.
+        /// </param>
+        public async Task<IpcResponse> HandleRequest(IpcRequest request, CancellationToken ct, object? connection)
         {
             var watch = System.Diagnostics.Stopwatch.StartNew();
-            var response = ConsentRefusal(request) ?? await HandleRequestCore(request, ct);
+            var response = ConsentRefusal(request) ?? await HandleRequestCore(request, ct, connection ?? NoConnection);
             Record(request, response, watch.ElapsedMilliseconds);
             return response;
         }
@@ -144,9 +163,11 @@ namespace AkerMcp.Client
         }
 
         /// <summary>Answered even when the agent is paused: the server needs them to know who it is talking to and what is allowed.</summary>
+        // A cancel only stops work, so a pause or read-only does not hold it back.
         private static readonly HashSet<string> AlwaysAnswered = new HashSet<string>(StringComparer.Ordinal)
         {
             IpcConstants.Methods.Ping, IpcConstants.Methods.GetConsent, IpcConstants.Methods.GetProjectInfo,
+            IpcConstants.Methods.CancelRequest,
         };
 
         /// <summary>
@@ -169,6 +190,7 @@ namespace AkerMcp.Client
         private static readonly HashSet<string> NotLogged = new HashSet<string>(StringComparer.Ordinal)
         {
             IpcConstants.Methods.Ping, IpcConstants.Methods.GetConsent, IpcConstants.Methods.GetProjectInfo,
+            IpcConstants.Methods.CancelRequest,
         };
 
         private void Record(IpcRequest request, IpcResponse response, long elapsedMs)
@@ -221,7 +243,7 @@ namespace AkerMcp.Client
             return null;
         }
 
-        private async Task<IpcResponse> HandleRequestCore(IpcRequest request, CancellationToken ct)
+        private async Task<IpcResponse> HandleRequestCore(IpcRequest request, CancellationToken ct, object connection)
         {
             try
             {
@@ -244,6 +266,9 @@ namespace AkerMcp.Client
                 // server nothing at the one moment it needed an answer.
                 if (request.Method == IpcConstants.Methods.GetConsent)
                     return HandleGetConsent(request);
+
+                if (request.Method == IpcConstants.Methods.CancelRequest)
+                    return HandleCancelRequest(request, connection);
 
                 var result = request.Method switch
                 {
@@ -279,7 +304,7 @@ namespace AkerMcp.Client
                     IpcConstants.Methods.GetPlatformSettings => await HandleGetPlatformSettings(request, ct),
                     IpcConstants.Methods.SetPlatformSettings => await HandleSetPlatformSettings(request, ct),
                     IpcConstants.Methods.SwitchBuildTarget => await HandleSwitchBuildTarget(request, ct),
-                    IpcConstants.Methods.BuildPlayer => await HandleBuildPlayer(request, ct),
+                    IpcConstants.Methods.BuildPlayer => await HandleBuildPlayer(request, (connection, request.Id), ct),
                     IpcConstants.Methods.EnterPlay => await HandleEnterPlay(ct),
                     IpcConstants.Methods.ExitPlay => await HandleExitPlay(ct),
                     IpcConstants.Methods.SetPlayPause => await HandleSetPlayPause(request, ct),
@@ -1397,7 +1422,29 @@ namespace AkerMcp.Client
                 JsonSerializer.Serialize(_buildManager.SwitchPlatform(platform), _compactJsonOptions), ct);
         }
 
-        private async Task<string> HandleBuildPlayer(IpcRequest request, CancellationToken ct)
+        // Off the main thread, not dispatched to it: answering it must not wait behind the work it cancels.
+        private IpcResponse HandleCancelRequest(IpcRequest request, object connection)
+        {
+            var args = ParseArgs(request);
+            if (!args.TryGetProperty("id", out var idElement) || !idElement.TryGetInt32(out var id))
+                return IpcResponse.Fail(request.Id, "cancel_request needs the id of the request to cancel.");
+            var key = (connection, id);
+            bool running = _cancellable.TryGetValue(key, out var source);
+            if (running)
+            {
+                try { source!.Cancel(); } catch (ObjectDisposedException) { running = false; }
+            }
+            else
+            {
+                var now = DateTime.UtcNow;
+                foreach (var old in _earlyCancels.Where(e => now - e.Value > EarlyCancelMemory).Select(e => e.Key).ToList())
+                    _earlyCancels.TryRemove(old, out _);
+                _earlyCancels[key] = now;
+            }
+            return IpcResponse.Ok(request.Id, Encoding.UTF8.GetBytes(running ? "{\"cancelled\":true}" : "{\"cancelled\":false}"));
+        }
+
+        private async Task<string> HandleBuildPlayer(IpcRequest request, (object connection, int id) key, CancellationToken ct)
         {
             if (_buildManager == null) return BuildNotSupportedJson();
             var args = ParseArgs(request);
@@ -1410,6 +1457,31 @@ namespace AkerMcp.Client
                     ? sc.EnumerateArray().Select(e => e.GetString() ?? "").Where(x => x.Length > 0).ToArray()
                     : null
             };
+            if (_buildManager is IAsyncBuildManager asyncBuild)
+            {
+                // Off the main thread: the editor stays usable while the build runs, and cancel_request can stop it.
+                using var cancel = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                _cancellable[key] = cancel;
+                if (_earlyCancels.TryRemove(key, out _)) cancel.Cancel();
+                try
+                {
+                    return JsonSerializer.Serialize(await asyncBuild.BuildAsync(req, cancel.Token).ConfigureAwait(false), _compactJsonOptions);
+                }
+                catch (OperationCanceledException) when (cancel.IsCancellationRequested)
+                {
+                    return JsonSerializer.Serialize(new BuildResult
+                    {
+                        Success = false,
+                        Error = "The build was cancelled; a build process that had started was stopped.",
+                    }, _compactJsonOptions);
+                }
+                finally
+                {
+                    // Only this entry: a request with the same key registered since is not this one's to remove.
+                    ((ICollection<KeyValuePair<(object, int), CancellationTokenSource>>)_cancellable)
+                        .Remove(new KeyValuePair<(object, int), CancellationTokenSource>(key, cancel));
+                }
+            }
             return await _dispatcher.RunOnMainThread(() =>
                 JsonSerializer.Serialize(_buildManager.Build(req), _compactJsonOptions), ct);
         }

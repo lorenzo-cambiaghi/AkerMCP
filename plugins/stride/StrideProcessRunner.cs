@@ -8,125 +8,24 @@ using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
+using AkerMcp.Client;
 
 namespace AkerMcp.StrideAdapter
 {
-    /// <summary>What a finished (or killed) external process left behind.</summary>
-    internal sealed class ProcessRunResult
-    {
-        public int ExitCode { get; init; } = -1;
-        public string StdOut { get; init; } = "";
-        public string StdErr { get; init; } = "";
-
-        /// <summary>The process outlived its timeout and its whole tree was killed.</summary>
-        public bool TimedOut { get; init; }
-    }
-
     /// <summary>
-    /// Runs one external process (here always <c>dotnet build</c>) for
-    /// <see cref="StrideCompilationSupport"/> and <see cref="StrideBuildManager"/>.
-    ///
-    /// The two classes used to call <c>ReadToEnd</c> on stdout, then on stderr, then
-    /// <c>WaitForExit(timeout)</c>. The reads block until the stream closes, so the
-    /// timeout never got a chance: a hung build blocked forever (and pinned
-    /// refresh_scripts' "compiling" flag), a build that filled the stderr pipe while we
-    /// sat on stdout deadlocked, and nothing ever killed the process. Here both
-    /// streams are drained concurrently, the timeout is real, and on expiry the whole
-    /// tree (MSBuild nodes included) is killed.
-    ///
-    /// Arguments go through <see cref="ProcessStartInfo.ArgumentList"/>: a quoted
-    /// command line breaks on a path ending in '\', which escapes the closing quote.
+    /// Runs one external process (here always <c>dotnet build</c>) for <see cref="StrideCompilationSupport"/> and
+    /// <see cref="StrideBuildManager"/>, through the runner the adapters share (<see cref="ProcessRunner"/>: both
+    /// streams drained, a real timeout, the tree killed), with the one change Game Studio needs: our startup hook
+    /// taken out of the child's environment.
     /// </summary>
     internal static class StrideProcessRunner
     {
         private const string HookFileName = "AkerMcp.Stride.StartupHook.dll";
 
-        // After the process exits, how long to wait for the pipes to close. A grandchild
-        // that inherited them (a build server) can keep them open long after the build.
-        private static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(3);
-
-        public static async Task<ProcessRunResult> RunAsync(
+        public static Task<ProcessRunResult> RunAsync(
             string fileName, IEnumerable<string> arguments, string workingDirectory,
             TimeSpan timeout, CancellationToken ct = default)
-        {
-            var psi = new ProcessStartInfo(fileName)
-            {
-                WorkingDirectory = workingDirectory,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-                UseShellExecute = false,
-                CreateNoWindow = true,
-            };
-            foreach (var a in arguments) psi.ArgumentList.Add(a);
-            DropOurStartupHook(psi);
-
-            using var proc = new Process { StartInfo = psi, EnableRaisingEvents = true };
-            var exited = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            proc.Exited += (_, _) => exited.TrySetResult(true);
-
-            if (!proc.Start())
-                throw new InvalidOperationException($"Failed to start '{fileName}'.");
-
-            var stdout = new StringBuilder();
-            var stderr = new StringBuilder();
-            var pumps = Task.WhenAll(Pump(proc.StandardOutput, stdout), Pump(proc.StandardError, stderr));
-
-            bool timedOut = false;
-            using (var limit = CancellationTokenSource.CreateLinkedTokenSource(ct))
-            {
-                limit.CancelAfter(timeout);
-                // Wait on the exit itself, not on the pipes closing (see DrainGrace).
-                var cancelled = Task.Delay(Timeout.Infinite, limit.Token);
-                if (proc.HasExited) exited.TrySetResult(true);
-                if (await Task.WhenAny(exited.Task, cancelled).ConfigureAwait(false) != exited.Task)
-                {
-                    timedOut = !ct.IsCancellationRequested;
-                    KillTree(proc);
-                }
-            }
-
-            await Task.WhenAny(pumps, Task.Delay(DrainGrace)).ConfigureAwait(false);
-
-            int exit = -1;
-            try { if (proc.HasExited) exit = proc.ExitCode; } catch { /* killed before it started */ }
-
-            ct.ThrowIfCancellationRequested();
-            return new ProcessRunResult
-            {
-                ExitCode = exit,
-                StdOut = Snapshot(stdout),
-                StdErr = Snapshot(stderr),
-                TimedOut = timedOut,
-            };
-        }
-
-        // Read in chunks into a buffer we own, so whatever arrived is still usable when a
-        // pipe never closes (ReadToEndAsync would give nothing at all).
-        private static async Task Pump(StreamReader reader, StringBuilder sink)
-        {
-            var buffer = new char[4096];
-            try
-            {
-                int n;
-                while ((n = await reader.ReadAsync(buffer, 0, buffer.Length).ConfigureAwait(false)) > 0)
-                    lock (sink) sink.Append(buffer, 0, n);
-            }
-            catch
-            {
-                // Pipe torn down by the kill: keep what was read.
-            }
-        }
-
-        private static string Snapshot(StringBuilder sb)
-        {
-            lock (sb) return sb.ToString();
-        }
-
-        private static void KillTree(Process proc)
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { /* already gone */ }
-            try { proc.WaitForExit(5000); } catch { }
-        }
+            => ProcessRunner.RunAsync(fileName, arguments, workingDirectory, timeout, ct, DropOurStartupHook);
 
         // Game Studio runs with our startup hook in DOTNET_STARTUP_HOOKS and every child
         // inherits it. The hook leaves non-Game Studio processes at once, but a build we

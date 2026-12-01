@@ -50,7 +50,7 @@ namespace AkerMcp.GodotAdapter
 
         protected override IScreenCapture? CreateScreenCapture() => new GodotScreenCapture();
 
-        protected override IBuildManager? CreateBuildManager() => new GodotBuildManager();
+        protected override IBuildManager? CreateBuildManager() => new GodotBuildManager(_dispatcher);
 
         protected override ISpriteImporter? CreateSpriteImporter() => new GodotSpriteImporter();
 

@@ -279,7 +279,7 @@ namespace AkerMcp.Client
         {
             try
             {
-                var response = await _handler!.HandleRequest(request, ct).ConfigureAwait(false);
+                var response = await _handler!.HandleRequest(request, ct, channel).ConfigureAwait(false);
                 try
                 {
                     await channel.SendResponse(response, ct).ConfigureAwait(false);

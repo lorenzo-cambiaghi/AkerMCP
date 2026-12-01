@@ -49,6 +49,8 @@ namespace AkerMcp.Loopback
         protected override IAgentConsent? CreateAgentConsent() => Consent;
         protected override ISoundImporter? CreateSoundImporter() => Sound;
         protected override IAssetSearch? CreateAssetSearch() => new FakeAssetSearch();
+        public readonly FakeAsyncBuild Build = new FakeAsyncBuild();
+        protected override IBuildManager? CreateBuildManager() => Build;
 
         protected override void Log(string message) => Console.Error.WriteLine("[fake] " + message);
         protected override void LogError(string message) => Console.Error.WriteLine("[fake][err] " + message);
@@ -74,10 +76,15 @@ namespace AkerMcp.Loopback
 
     public sealed class FakeDispatcher : IMainThreadDispatcher
     {
+        /// <summary>True while an action runs "on the main thread": a check can tell what was dispatched.</summary>
+        [ThreadStatic] public static bool OnMainThread;
+
         public Task<T> RunOnMainThread<T>(Func<T> action, CancellationToken ct = default)
         {
+            OnMainThread = true;
             try { return Task.FromResult(action()); }
             catch (Exception e) { return Task.FromException<T>(e); }
+            finally { OnMainThread = false; }
         }
 
         public Task RunOnMainThread(Action action, CancellationToken ct = default)
@@ -318,6 +325,29 @@ namespace AkerMcp.Loopback
 
     // Returns a real 16x16 PNG (built with ImageSharp, the same lib the server decodes with)
     // so the server's ImageProcessor.NormalizeToJpeg can decode + re-encode it.
+    /// <summary>A build that runs until it is cancelled, as a long export would: where it ran, and whether it was told to stop.</summary>
+    public sealed class FakeAsyncBuild : IBuildManager, IAsyncBuildManager
+    {
+        public TaskCompletionSource<bool> Started = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        public volatile bool StartedOnMainThread;
+        public volatile bool Cancelled;
+
+        public async Task<BuildResult> BuildAsync(BuildRequest request, CancellationToken ct)
+        {
+            StartedOnMainThread = FakeDispatcher.OnMainThread;
+            Started.TrySetResult(true);
+            try { await Task.Delay(Timeout.Infinite, ct); }
+            catch (OperationCanceledException) { Cancelled = true; throw; }
+            return new BuildResult { Success = true };
+        }
+
+        public BuildResult Build(BuildRequest request) => new BuildResult { Success = false, Error = "the synchronous path was taken" };
+        public IReadOnlyList<PlatformInfo> GetPlatforms() => new[] { new PlatformInfo { Name = "Windows", IsSupported = true } };
+        public BuildSettingsResult GetPlatformSettings(string platform) => new BuildSettingsResult { Success = true, Platform = platform };
+        public BuildSettingsResult SetPlatformSettings(string platform, IDictionary<string, string> values) => new BuildSettingsResult { Success = false, Platform = platform };
+        public PlatformSwitchResult SwitchPlatform(string platform) => new PlatformSwitchResult { Success = false };
+    }
+
     public sealed class FakeScreenCapture : IScreenCapture, IViewFraming
     {
         private static readonly byte[] Png = MakePng();

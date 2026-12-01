@@ -51,7 +51,7 @@ namespace AkerMcp.StrideAdapter
         // CreateDispatcher runs before this in the base ctor argument list, so _dispatcher is set.
         protected override ICodeExecutor? CreateCodeExecutor() => new StrideCodeExecutor(_dispatcher!);
 
-        protected override IBuildManager? CreateBuildManager() => new StrideBuildManager(_session);
+        protected override IBuildManager? CreateBuildManager() => new StrideBuildManager(_session, _dispatcher);
 
         // Real Scene-view capture: read back the editor preview game's back buffer.
         protected override IScreenCapture? CreateScreenCapture() => new StrideScreenCapture();

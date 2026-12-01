@@ -65,6 +65,11 @@ not run inside an editor. First smoke test on each, in order of risk:
       unverified.
 - [ ] **Stride: a Launcher install.** Its assemblies live one per NuGet package, so the installer
       now gathers them; only a fake layout built from a local Stride 4.4 build's packages was tried.
+- [ ] **Builds off the editor thread, and cancelled.** Godot's export and Stride's build go through
+      `IAsyncBuildManager` and the shared `ProcessRunner`, which the loopback checks on a real child
+      process (arguments, timeout, cancel, the tree killed); cancelling `build_player`, or its deadline
+      passing, sends `cancel_request`, and the plugin cancels the build. Neither engine's build has been
+      run this way in its editor. Unity's stays on the main thread: `BuildPipeline` must run there.
 - [ ] **Stride: placed sprites** are real entities now, referencing the sheet through
       `AttachedReferenceManager.CreateProxyObject`.
 - [ ] **Stride: `create_sound` and `create_music`.** The sound asset and the emitter were built by
@@ -171,9 +176,6 @@ Not built:
 - **Godot runtime companion** (`EditorDebuggerPlugin`): pause/step via `scene:suspend_changed` and
   `scene:next_frame` exist since 4.4, the in-game screenshot message only since 4.5.
 - **Stride play mode.** Play in a stock Game Studio is only build + `Process.Start`.
-- **Builds off the editor thread.** `IBuildManager.Build` is synchronous and called on the main
-  thread, so a Godot export or a Stride build holds the editor (Stride now pumps the dispatcher
-  meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.
 - **`focus_object` on Godot and Stride.** Unity frames with `SceneView.Frame` and puts the view back
   (checked in batchmode on a Scene view it creates; the capture itself needs a window on screen). Godot
   exposes no way to move the editor camera: `Node3DEditorViewport` keeps its own and overwrites the

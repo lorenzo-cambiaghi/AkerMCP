@@ -4,8 +4,10 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using AkerMcp.Client;
 using AkerMcp.Server;
 using AkerMcp.Shared.Abstraction;
+using AkerMcp.Shared.Ipc;
 using AkerMcp.Shared.Protocol;
 
 namespace AkerMcp.Loopback
@@ -25,9 +27,42 @@ namespace AkerMcp.Loopback
             if (ok) _pass++; else _fail++;
         }
 
-        private static async Task<int> Main()
+        // The children the ProcessRunner checks start, answered before the suite's own (large, async) Main is even
+        // compiled, so a child is up within a check's time budget: it echoes its arguments, sleeps after writing its
+        // process id, or starts such a sleeper and waits for it (so a kill can be seen to reach the grandchild).
+        private static int Main(string[] argv)
+        {
+            if (argv.Length > 0 && argv[0] == "--aker-echo") { Console.Write(string.Join("|", argv.Skip(1))); return 0; }
+            if (argv.Length > 2 && argv[0] == "--aker-sleep")
+            {
+                System.IO.File.WriteAllText(argv[2], Environment.ProcessId.ToString());
+                Thread.Sleep(int.Parse(argv[1]));
+                return 0;
+            }
+            if (argv.Length > 2 && argv[0] == "--aker-spawn")
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!) { UseShellExecute = false };
+                foreach (var a in SelfPrefix()) psi.ArgumentList.Add(a);
+                psi.ArgumentList.Add("--aker-sleep");
+                psi.ArgumentList.Add(argv[1]);
+                psi.ArgumentList.Add(argv[2]);
+                using var grandchild = System.Diagnostics.Process.Start(psi)!;
+                grandchild.WaitForExit();
+                return 0;
+            }
+            return MainAsync().GetAwaiter().GetResult();
+        }
+
+        // How to start this program again: the apphost directly, or "dotnet <dll>" when run that way.
+        private static List<string> SelfPrefix() =>
+            string.Equals(System.IO.Path.GetFileNameWithoutExtension(Environment.ProcessPath), "dotnet", StringComparison.OrdinalIgnoreCase)
+                ? new List<string> { typeof(Program).Assembly.Location }
+                : new List<string>();
+
+        private static async Task<int> MainAsync()
         {
             Console.WriteLine("AkerMcp loopback CI smoke test\n");
+            await ProcessRunnerChecks();
 
             // Isolate the discovery dir (temp/aker-mcp) from any REAL engine running on this
             // machine, so the loopback only ever finds its own fake. Both PluginDiscovery and
@@ -953,6 +988,24 @@ namespace AkerMcp.Loopback
             Check("a framing the engine could not do is an error, not a picture of the window as it is",
                 framedNoView.IsError && Text(framedNoView).Contains("No Scene view is open"), Text(framedNoView));
 
+            // build_player on an engine whose build is a process: run off the main thread, and stopped when the AI
+            // client cancels the call (the server sends cancel_request; the plugin cancels the build's token).
+            using (var cancelBuild = new CancellationTokenSource())
+            {
+                var buildCall = reg.CallTool(JsonSerializer.SerializeToElement(new
+                {
+                    name = "build_player",
+                    arguments = new { platform = "Windows", output_path = "Builds/Loopback.exe" }
+                }), cancelBuild.Token);
+                var started = await Task.WhenAny(fake.Build.Started.Task, Task.Delay(10_000)) == fake.Build.Started.Task;
+                cancelBuild.Cancel();
+                try { await buildCall; } catch (OperationCanceledException) { }
+                for (int i = 0; i < 100 && !fake.Build.Cancelled; i++) await Task.Delay(50);
+                Check("build_player runs off the editor's main thread, and cancelling the call stops the build in the plugin",
+                    started && !fake.Build.StartedOnMainThread && fake.Build.Cancelled,
+                    $"started={started} onMainThread={fake.Build.StartedOnMainThread} cancelled={fake.Build.Cancelled}");
+            }
+
             var capped = await Call(reg, "search_assets", new { type = "Material", max_results = 1 });
             Check("a capped search says there are more", Text(capped).Contains("\"truncated\":true") && !Text(oneMaterial).Contains("\"truncated\":true"),
                 Text(capped));
@@ -1255,6 +1308,84 @@ namespace AkerMcp.Loopback
         }
 
         private static string Trim(string s) => s.Length <= 100 ? s.Replace("\n", " ") : s.Substring(0, 100).Replace("\n", " ") + "…";
+
+        // ---- ProcessRunner: the runner Godot's export and Stride's build go through, on a real child process ----
+        private static async Task ProcessRunnerChecks()
+        {
+            var self = Environment.ProcessPath!;
+            var prefix = SelfPrefix();
+            var dir = System.IO.Path.GetTempPath();
+
+            var echoed = await ProcessRunner.RunAsync(self, prefix.Concat(new[] { "--aker-echo", "a b", @"C:\dir\", "q\"uote" }), dir, TimeSpan.FromSeconds(30));
+            Check("ProcessRunner passes arguments as they are: a space, a trailing backslash, a quote",
+                echoed.ExitCode == 0 && echoed.StdOut == "a b|C:\\dir\\|q\"uote", $"exit {echoed.ExitCode}: '{echoed.StdOut}' {echoed.StdErr}");
+
+            // The runner starts an intermediate process, which starts the sleeper: a kill that reaches only its own
+            // child leaves the sleeper running, and the check sees it.
+            async Task<(ProcessRunResult? result, bool cancelled, bool grandchildGone, string why)> Run(TimeSpan timeout, bool cancelOnceUp)
+            {
+                var pidFile = System.IO.Path.Combine(dir, "aker-sleeper-" + Guid.NewGuid().ToString("N") + ".pid");
+                using var cancel = new CancellationTokenSource();
+                var run = ProcessRunner.RunAsync(self, prefix.Concat(new[] { "--aker-spawn", "60000", pidFile }), dir, timeout, cancel.Token);
+                int pid = 0;
+                for (int i = 0; i < 200 && pid == 0; i++)
+                {
+                    try { pid = int.Parse(System.IO.File.ReadAllText(pidFile)); }
+                    catch (Exception) { await Task.Delay(50); }
+                }
+                if (pid == 0) return (null, false, false, "the sleeper never wrote its pid");
+                if (cancelOnceUp) cancel.Cancel();
+                ProcessRunResult? result = null;
+                bool cancelled = false;
+                try { result = await run; }
+                catch (OperationCanceledException) { cancelled = true; }
+                bool gone = false;
+                for (int i = 0; i < 50 && !gone; i++)
+                {
+                    try { using var p = System.Diagnostics.Process.GetProcessById(pid); gone = p.HasExited; }
+                    catch (ArgumentException) { gone = true; }
+                    if (!gone) await Task.Delay(100);
+                }
+                if (!gone) try { using var p = System.Diagnostics.Process.GetProcessById(pid); p.Kill(); } catch { }
+                try { System.IO.File.Delete(pidFile); } catch { }
+                return (result, cancelled, gone, "");
+            }
+
+            var timedOut = await Run(TimeSpan.FromSeconds(8), cancelOnceUp: false);
+            Check("ProcessRunner: past its timeout the whole tree is killed (the grandchild too) and reported as timed out",
+                timedOut.result is { TimedOut: true } && timedOut.grandchildGone,
+                $"timedOut={timedOut.result?.TimedOut} grandchild gone={timedOut.grandchildGone} {timedOut.why}");
+            var cancelled = await Run(TimeSpan.FromMinutes(5), cancelOnceUp: true);
+            Check("ProcessRunner: cancelling kills the whole tree and throws, as build_player's cancel needs",
+                cancelled.cancelled && cancelled.grandchildGone,
+                $"cancelled={cancelled.cancelled} grandchild gone={cancelled.grandchildGone} {cancelled.why}");
+
+            // cancel_request reaches only its own connection's request, and one that arrives first is not lost.
+            var build = new FakeAsyncBuild();
+            var handler = new IpcRequestHandler(new FakeSceneGraph(), new FakeCapabilities(), new FakeDispatcher(), new ClientConfiguration(), buildManager: build);
+            IpcRequest Req(int id, string method, object payload) =>
+                new IpcRequest { Id = id, Method = method, Payload = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(payload)) };
+            var connectionB = new object();
+            var connectionC = new object();
+            var buildB = handler.HandleRequest(Req(7, "build_player", new { platform = "Windows", output_path = "out" }), CancellationToken.None, connectionB);
+            await Task.WhenAny(build.Started.Task, Task.Delay(5000));
+            await handler.HandleRequest(Req(1, "cancel_request", new { id = 7 }), CancellationToken.None, connectionC);
+            await Task.Delay(200);
+            var stillRunning = !buildB.IsCompleted && !build.Cancelled;
+            await handler.HandleRequest(Req(2, "cancel_request", new { id = 7 }), CancellationToken.None, connectionB);
+            var finishedB = await Task.WhenAny(buildB, Task.Delay(5000)) == buildB;
+            Check("cancel_request stops a build of its own connection only: another server's id 7 is not this one's",
+                stillRunning && finishedB && build.Cancelled, $"still running after C's cancel={stillRunning}, stopped by B's={finishedB && build.Cancelled}");
+
+            var early = new FakeAsyncBuild();
+            var handlerEarly = new IpcRequestHandler(new FakeSceneGraph(), new FakeCapabilities(), new FakeDispatcher(), new ClientConfiguration(), buildManager: early);
+            await handlerEarly.HandleRequest(Req(9, "cancel_request", new { id = 3 }), CancellationToken.None, connectionB);
+            var lateBuild = handlerEarly.HandleRequest(Req(3, "build_player", new { platform = "Windows", output_path = "out" }), CancellationToken.None, connectionB);
+            var stopped = await Task.WhenAny(lateBuild, Task.Delay(5000)) == lateBuild;
+            Check("a cancel that arrives before its build registers still stops it",
+                stopped && System.Text.Encoding.UTF8.GetString(lateBuild.Result.Payload ?? Array.Empty<byte>()).Contains("cancelled"),
+                stopped ? System.Text.Encoding.UTF8.GetString(lateBuild.Result.Payload ?? Array.Empty<byte>()) : "still running");
+        }
 
         private static async Task<ToolResult> Call(ToolRegistry reg, string name, object argsObj)
         {

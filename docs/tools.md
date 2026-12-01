@@ -107,7 +107,7 @@ So: `add_primitive` for the piece every 2D prototype needs and nobody wants rewr
 | `list_platforms` | full | The build platforms the engine knows, flagged active and buildable |
 | `get_platform_settings` / `set_platform_settings` | full | Read and change a platform's build and player settings as a key-value map |
 | `switch_build_target` | full | Make a platform the active target |
-| `build_player` | full | Build the project for a platform and return a report |
+| `build_player` | full | Build the project for a platform and return a report. On Godot and Stride the build is an external process (a headless export, `dotnet build`) run off the editor's main thread, so the editor stays usable (an edit saved meanwhile may or may not be in the build), one at a time. Cancelling the call stops it, and so does a client giving up on it after its own timeout, or the server disconnecting: give build_player a long timeout. Unity's build runs on the main thread, as `BuildPipeline` requires |
 
 > Engine differences are handled gracefully: e.g. Godot and Stride have no global active target, so `switch_build_target` reports that and you pass the platform directly to `build_player`.
 

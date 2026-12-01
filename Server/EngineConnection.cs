@@ -356,6 +356,22 @@ namespace AkerMcp.Server
             => (ms / 1000.0).ToString("0.##", CultureInfo.InvariantCulture) + "s";
 
         /// <summary>
+        /// Nobody waits for <paramref name="request"/> any more: the engine is told, so work it can stop (a build) stops
+        /// instead of running on for minutes. Fire and forget, on the same connection: a plugin older than
+        /// cancel_request answers "Unknown method", and that answer is dropped like any other.
+        /// </summary>
+        private void TellEngineToStop(Connection connection, IpcRequest request)
+        {
+            if (request.Method == IpcConstants.Methods.CancelRequest || connection.IsClosed) return;
+            var cancel = new IpcRequest
+            {
+                Method = IpcConstants.Methods.CancelRequest,
+                Payload = System.Text.Encoding.UTF8.GetBytes($"{{\"id\":{request.Id}}}"),
+            };
+            _ = RoundTrip(cancel, IpcConstants.Methods.CancelRequest, 5_000, waitForReconnect: false, CancellationToken.None);
+        }
+
+        /// <summary>
         /// The one round trip every forwarding method makes: wait out a reconnect if asked, send, wait for the answer
         /// within the deadline. There used to be five copies of it, and they had drifted — only some knew about a
         /// disposed channel, none bounded the write.
@@ -410,12 +426,14 @@ namespace AkerMcp.Server
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
+                TellEngineToStop(connection, request);
                 throw; // caller cancelled — propagate
             }
             catch (OperationCanceledException)
             {
                 // Either the per-call timeout fired or the connection closed and cancelled the pending request.
                 // Disambiguate so the model gets an actionable error.
+                if (!connection.IsClosed) TellEngineToStop(connection, request);
                 if (connection.IsClosed)
                     return (null,
                         $"{EngineDisconnectedPrefix} Engine disconnected while '{label}' was in flight " +

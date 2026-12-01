@@ -4,7 +4,10 @@ using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
+using System.Threading;
+using System.Threading.Tasks;
 using Godot;
+using AkerMcp.Client;
 using AkerMcp.Shared.Abstraction;
 
 namespace AkerMcp.GodotAdapter
@@ -16,7 +19,7 @@ namespace AkerMcp.GodotAdapter
     /// preset name. Settings are the preset's option key-values; builds run the editor
     /// binary headless (--export-release/-debug).
     /// </summary>
-    public class GodotBuildManager : IBuildManager
+    public class GodotBuildManager : IBuildManager, IAsyncBuildManager
     {
         private const string PresetsPath = "res://export_presets.cfg";
 
@@ -103,57 +106,130 @@ namespace AkerMcp.GodotAdapter
             };
         }
 
-        public BuildResult Build(BuildRequest request)
+        // An export that takes longer than this is hung: its tree is killed. Just under the 30 minutes the server gives
+        // build_player, so a long first export (Gradle) still gets its time and the answer comes from here.
+        private static readonly TimeSpan ExportTimeout = TimeSpan.FromMinutes(29);
+
+        // One export at a time: the main thread used to serialize them, and two headless editors exporting one
+        // project fight over .godot/ and the C# build output.
+        private int _exporting;
+
+        private readonly IMainThreadDispatcher? _dispatcher;
+
+        /// <param name="dispatcher">The main thread, for what reads the project before an async export.</param>
+        public GodotBuildManager(IMainThreadDispatcher? dispatcher = null) => _dispatcher = dispatcher;
+
+        /// <summary>What an export will run, read from the project on the main thread; or why it will not.</summary>
+        private sealed class ExportPlan
+        {
+            public BuildResult? Refusal;
+            public string Executable = "";
+            public string[] Arguments = Array.Empty<string>();
+            public string ProjectDir = "";
+            public string OutputPath = "";
+            public string PresetName = "";
+            public string ScenesNote = "";
+        }
+
+        private ExportPlan Plan(BuildRequest request)
         {
             var cfg = LoadPresets();
             if (cfg == null)
-                return new BuildResult { Success = false, Error = "No export_presets.cfg found. Create an export preset in the editor first." };
+                return new ExportPlan { Refusal = new BuildResult { Success = false, Error = "No export_presets.cfg found. Create an export preset in the editor first." } };
             if (!TryFindPreset(cfg, request.Platform, out var preset))
-                return new BuildResult { Success = false, Error = $"Unknown export preset '{request.Platform}'. Call list_platforms." };
+                return new ExportPlan { Refusal = new BuildResult { Success = false, Error = $"Unknown export preset '{request.Platform}'. Call list_platforms." } };
 
             string outAbs = ResolveOutputPath(request.OutputPath);
-            string exe = OS.GetExecutablePath();
-            var args = new[]
+            string projectDir = ProjectSettings.GlobalizePath("res://");
+            return new ExportPlan
             {
-                "--headless",
-                "--path", ProjectSettings.GlobalizePath("res://"),
-                request.Development ? "--export-debug" : "--export-release",
-                // The preset's exact name. The preset is matched loosely (any case, or by platform),
-                // but the CLI wants the name as written: "windows" for a preset called
-                // "Windows Desktop" failed with "Invalid export preset name".
-                preset.Name,
-                outAbs
+                Executable = OS.GetExecutablePath(),
+                // A second, headless editor against the same project; if the open editor holds locks it can fail,
+                // so building from a clean state is safest.
+                Arguments = new[]
+                {
+                    "--headless",
+                    "--path", projectDir,
+                    request.Development ? "--export-debug" : "--export-release",
+                    // The preset's exact name. The preset is matched loosely (any case, or by platform), but the CLI
+                    // wants the name as written: "windows" for a preset called "Windows Desktop" failed with
+                    // "Invalid export preset name".
+                    preset.Name,
+                    outAbs
+                },
+                ProjectDir = projectDir,
+                OutputPath = outAbs,
+                PresetName = preset.Name,
+                // Godot exports what the preset's resource filter selects; there is no per-build scene list to pass.
+                // Said out loud, so a caller does not assume its list was honoured.
+                ScenesNote = request.Scenes is { Length: > 0 }
+                    ? " Note: 'scenes' is ignored on Godot; the preset's Resources filter decides what is exported."
+                    : "",
             };
+        }
 
-            // OS.Execute blocks until the process exits and captures its stdout/stderr.
-            // NOTE: this spawns a second headless editor against the same project; if the
-            // open editor holds locks it can fail — building from a clean state is safest.
-            var stdout = new Godot.Collections.Array();
+        /// <summary>
+        /// The plugin calls this one, off the main thread: the editor stays usable while the headless export runs (it
+        /// used to be OS.Execute on the main thread, the editor frozen for the whole export), and <paramref name="ct"/>
+        /// — the AI client cancelling, or the server giving up — kills it.
+        /// </summary>
+        public async Task<BuildResult> BuildAsync(BuildRequest request, CancellationToken ct)
+        {
+            var plan = _dispatcher != null
+                ? await _dispatcher.RunOnMainThread(() => Plan(request), ct).ConfigureAwait(false)
+                : Plan(request);
+            if (plan.Refusal != null) return plan.Refusal;
+            if (System.Threading.Interlocked.CompareExchange(ref _exporting, 1, 0) != 0) return Busy;
+            try { return await Export(plan, ct).ConfigureAwait(false); }
+            finally { System.Threading.Volatile.Write(ref _exporting, 0); }
+        }
+
+        private static readonly BuildResult Busy =
+            new BuildResult { Success = false, Error = "An export started by build_player is still running; wait for it to finish." };
+
+        /// <summary>The synchronous contract, on the main thread: the editor waits for the export. Kept for IBuildManager.</summary>
+        public BuildResult Build(BuildRequest request)
+        {
+            var plan = Plan(request);
+            if (plan.Refusal != null) return plan.Refusal;
+            if (System.Threading.Interlocked.CompareExchange(ref _exporting, 1, 0) != 0) return Busy;
+            try { return Export(plan, CancellationToken.None).GetAwaiter().GetResult(); }
+            finally { System.Threading.Volatile.Write(ref _exporting, 0); }
+        }
+
+        private static async Task<BuildResult> Export(ExportPlan plan, CancellationToken ct)
+        {
             var sw = Stopwatch.StartNew();
-            var exit = OS.Execute(exe, args, stdout, readStderr: true);
+            ProcessRunResult run;
+            try
+            {
+                run = await ProcessRunner.RunAsync(plan.Executable, plan.Arguments, plan.ProjectDir, ExportTimeout, ct).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex)
+            {
+                return new BuildResult { Success = false, Error = $"Failed to start the headless export ({plan.Executable}): {ex.Message}" };
+            }
             sw.Stop();
 
-            var log = new System.Text.StringBuilder();
-            foreach (var line in stdout) log.AppendLine(line.ToString());
-
-            bool fileExists = System.IO.File.Exists(outAbs);
-            bool ok = exit == 0 && fileExists;
-            long size = fileExists ? new System.IO.FileInfo(outAbs).Length : 0;
-
-            // Godot exports what the preset's resource filter selects; there is no per-build scene
-            // list to pass. Said out loud, so a caller does not assume its list was honoured.
-            string scenesNote = request.Scenes is { Length: > 0 }
-                ? " Note: 'scenes' is ignored on Godot; the preset's Resources filter decides what is exported."
-                : "";
+            // The two streams come apart (they are drained separately): errors are on stderr, so its end goes first.
+            var log = (run.StdErr.Length > 0 ? "stderr:\n" + Tail(run.StdErr, 1000) + "\n" : "") + "stdout:\n" + Tail(run.StdOut, 600);
+            bool fileExists = System.IO.File.Exists(plan.OutputPath);
+            bool ok = !run.TimedOut && run.ExitCode == 0 && fileExists;
+            long size = fileExists ? new System.IO.FileInfo(plan.OutputPath).Length : 0;
+            string failure = run.TimedOut
+                ? $"Export of preset '{plan.PresetName}' did not finish within {ExportTimeout.TotalMinutes:0} minutes; it was killed."
+                : $"Export of preset '{plan.PresetName}' failed (exit {run.ExitCode}).";
 
             return new BuildResult
             {
                 Success = ok,
-                OutputPath = ok ? outAbs : null,
+                OutputPath = ok ? plan.OutputPath : null,
                 SizeBytes = size,
                 DurationSeconds = sw.Elapsed.TotalSeconds,
-                Summary = (ok ? $"Export of preset '{preset.Name}' succeeded → {outAbs}" : $"Export exited with code {exit}") + scenesNote,
-                Error = ok ? null : $"Export of preset '{preset.Name}' failed (exit {exit}).\n{Tail(log.ToString(), 1500)}"
+                Summary = (ok ? $"Export of preset '{plan.PresetName}' succeeded → {plan.OutputPath}"
+                              : run.TimedOut ? "Export timed out and was killed" : $"Export exited with code {run.ExitCode}") + plan.ScenesNote,
+                Error = ok ? null : $"{failure}\n{log}"
             };
         }
 

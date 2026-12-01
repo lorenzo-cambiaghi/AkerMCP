@@ -92,6 +92,12 @@ namespace AkerMcp.Shared.Ipc
             // connection, and thereafter only before the server would reach around the
             // engine to the OS.
             public const string GetConsent = "get_consent";
+
+            /// <summary>
+            /// The server stopped waiting for request {id} (the AI client cancelled it, or its deadline passed): a
+            /// request the plugin can stop (build_player through IAsyncBuildManager) is stopped. Others run on.
+            /// </summary>
+            public const string CancelRequest = "cancel_request";
         }
 
         public static class ErrorCodes
