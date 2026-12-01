@@ -359,6 +359,9 @@ the capture going the OS way, the temporary frame files left, the dock's button 
       frame 100 ms, unconfirmed, and the capture is the OS's. Only 4.7.2 was run; 4.4.1 and 4.7.2 compile.
 - [ ] **The dock by hand.** Drawn and pressed through `execute`, never looked at or clicked; the download path of
       Connect (no server installed) was not run.
+- [ ] **Unity's window on ConnectPanel.** What a client row says and what its button does is `Shared/Setup/ConnectPanel`,
+      which the Godot dock and Game Studio's window draw (loopback: 7 checks, the download included, with a fake one);
+      `McpEditorWindow` still has its own copy of the same rules. Moving it over needs a run in a Unity editor.
 - Not in scope: `sample_state` and `assert_state` evaluate in the editor, so on Godot they read the edited scene, not
   the running game; input still goes the OS-level way into the game's window.
 

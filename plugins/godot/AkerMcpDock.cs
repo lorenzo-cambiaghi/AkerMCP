@@ -1,7 +1,6 @@
 #if TOOLS
 #nullable enable
 using System;
-using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
@@ -16,9 +15,9 @@ namespace AkerMcp.GodotAdapter
     /// clients are connected, one button per AI client (Connect, Update, Apply, Disconnect), and under Advanced the
     /// execute switch, the tool profile, the pipe and the server folder.
     /// <para>
-    /// Connect needs nothing installed: it downloads the server of this plugin's version from the GitHub release into the
-    /// per-user folder (<see cref="ServerInstall"/>) and points the client's config at it, with a backup of the file; the
-    /// same code as Unity's window and `aker-mcp setup`.
+    /// What each row says and what its button does is <see cref="ConnectPanel"/>'s, in Shared/Setup, which Game Studio's
+    /// window draws too: Connect needs nothing installed, it downloads the server of this plugin's version into the
+    /// per-user folder and points the client's config at it, with a backup of the file.
     /// </para>
     /// <para>
     /// It redraws only what changed: the status line when the running state or the connection count moves, the client rows
@@ -42,18 +41,8 @@ namespace AkerMcp.GodotAdapter
             "full (44 tools: sprites, audio, playtest, builds)",
         };
 
-        private enum RowAction { None, Connect, Update, Apply, Disconnect, Replace, Repair }
-
-        private sealed class ClientRow
-        {
-            public AiClientDefinition Client = null!;
-            public ClientConfigStatus Status = null!;
-            public AiConnection Connection = null!;
-        }
-
         private string _pluginVersion = "";
-        // Work finished on another thread (a download) comes back here and runs in _Process, on the main thread.
-        private readonly ConcurrentQueue<Action> _fromWorkers = new();
+        private ConnectPanel _panel = null!;
 
         private Label _status = null!;
         private Button _startStop = null!;
@@ -64,22 +53,18 @@ namespace AkerMcp.GodotAdapter
         private VBoxContainer _advanced = null!;
         private LineEdit _pipe = null!;
 
-        private List<ClientRow> _rows = new();
-        private string _configSignature = "";
         private string _shownRows = "";
         private double _untilSignatureCheck;
         private bool? _shownRunning;
         private int _shownConnections = -1;
         private string? _shownPipe;
         private bool _showAllClients;
-        private bool _downloading;
-        private double _downloadProgress;
-        private readonly List<AiClientDefinition> _waitingForServer = new();
 
         /// <summary>Builds the panel. <paramref name="pluginVersion"/> is plugin.cfg's: the server version Connect installs.</summary>
         public void Build(string pluginVersion)
         {
             _pluginVersion = pluginVersion;
+            _panel = new ConnectPanel(pluginVersion, () => SelectedProfile);
             Name = "AkerMcpDock";
             CustomMinimumSize = new Vector2(0, 180);
 
@@ -173,7 +158,8 @@ namespace AkerMcp.GodotAdapter
             releases.Pressed += () => OS.ShellOpen(ReleasesPageUrl);
             links.AddChild(releases);
 
-            RescanClients();
+            _panel.Rescan();
+            ShowRows(force: true);
             ShowStatus();
         }
 
@@ -198,18 +184,14 @@ namespace AkerMcp.GodotAdapter
 
         public override void _Process(double delta)
         {
-            while (_fromWorkers.TryDequeue(out var work)) work();
-
             ShowStatus();
 
             _untilSignatureCheck -= delta;
             if (_untilSignatureCheck <= 0)
             {
                 _untilSignatureCheck = 1.0;
-                if (ConfigSignature() != _configSignature) RescanClients();
+                if (_panel.RescanIfChanged()) ShowRows(force: false);
             }
-
-            if (_downloading && Math.Abs(_progress.Value - _downloadProgress * 100) >= 1) _progress.Value = _downloadProgress * 100;
         }
 
         // ---- status ------------------------------------------------------------------------------------------------
@@ -247,28 +229,11 @@ namespace AkerMcp.GodotAdapter
 
         // ---- AI clients ----------------------------------------------------------------------------------------------
 
-        private void RescanClients()
-        {
-            _configSignature = ConfigSignature();
-            _rows = AiClientCatalog.All
-                .Select(c =>
-                {
-                    var status = McpConfigPatcher.Inspect(c);
-                    return new ClientRow { Client = c, Status = status, Connection = AiConnection.Classify(status) };
-                })
-                .ToList();
-            ShowRows(force: false);
-        }
-
         /// <summary>Rebuilds the rows only when what they would show differs from what they show.</summary>
         private void ShowRows(bool force)
         {
-            var visible = _showAllClients ? _rows : _rows.Where(r => r.Client.IsInstalled || r.Connection.Kind != ConnectionKind.NotConfigured).ToList();
-            var shown = string.Join("\n", visible.Select(r =>
-            {
-                var (text, _, tooltip) = Describe(r);
-                return $"{r.Client.Id}|{text}|{tooltip}|{ActionFor(r)}";
-            })) + $"|{_downloading}";
+            var visible = _panel.Visible(_showAllClients);
+            var shown = string.Join("\n", visible.Select(r => r.Shown)) + $"|{_panel.Downloading}";
             if (!force && shown == _shownRows) return;
             _shownRows = shown;
 
@@ -289,180 +254,40 @@ namespace AkerMcp.GodotAdapter
 
         private Control RowFor(ClientRow row)
         {
-            var (text, color, tooltip) = Describe(row);
             var box = new HBoxContainer { Name = row.Client.Id };
             box.AddChild(new Label { Text = row.Client.DisplayName, TooltipText = row.Client.ConfigPath, CustomMinimumSize = new Vector2(140, 0), MouseFilter = MouseFilterEnum.Pass });
-            box.AddChild(new Label { Text = text, TooltipText = tooltip, Modulate = color, SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Pass });
-            var action = ActionFor(row);
-            if (action != RowAction.None)
+            box.AddChild(new Label { Text = row.Text, TooltipText = row.Tooltip, Modulate = ColorOf(row.Tone), SizeFlagsHorizontal = SizeFlags.ExpandFill, MouseFilter = MouseFilterEnum.Pass });
+            if (row.Action == RowAction.ShowFile)
+                box.AddChild(IconButton("Folder", row.ActionTooltip, () => OS.ShellShowInFileManager(row.Client.ConfigPath, true)));
+            else if (row.Action != RowAction.None)
             {
-                var (label, hint) = Label(action);
-                var button = new Button { Name = "Action", Text = label, TooltipText = hint, CustomMinimumSize = new Vector2(90, 0), Disabled = _downloading };
-                button.Pressed += () => Run(row, action);
+                var button = new Button { Name = "Action", Text = row.ActionLabel, TooltipText = row.ActionTooltip, CustomMinimumSize = new Vector2(90, 0), Disabled = _panel.Downloading };
+                button.Pressed += () => Run(row);
                 box.AddChild(button);
-            }
-            else if (row.Connection.Kind == ConnectionKind.Unreadable)
-            {
-                box.AddChild(IconButton("Folder", "Open the folder of the file, to fix it by hand", () =>
-                    OS.ShellShowInFileManager(row.Client.ConfigPath, true)));
             }
             return box;
         }
 
-        private (string text, Color color, string tooltip) Describe(ClientRow row)
+        // async void: a button's handler. The panel's continuations come back on the editor's main thread (Godot's
+        // synchronization context), where the rows are redrawn.
+        private async void Run(ClientRow row)
         {
-            var c = row.Connection;
-            var projects = row.Status.ProjectEntries;
-            var projectNote = projects.Count == 0
-                ? ""
-                : $"\n{projects.Count} project(s) have their own entry, which wins inside them:\n" + string.Join("\n", projects.Take(5));
-            string ProfileNote() => c.Profile != "standard" ? $" ({c.Profile})" : "";
-
-            switch (c.Kind)
+            var progress = new Progress<double>(p =>
             {
-                case ConnectionKind.NotConfigured:
-                    return (projects.Count > 0 ? $"Set per project ({projects.Count})" : "Not connected", Muted,
-                        "Connect writes the 'game-engine' entry in " + row.Client.ConfigPath + projectNote);
-                case ConnectionKind.Installed when c.RunsVersion(_pluginVersion):
-                    return ("Connected" + ProfileNote(), Ok, $"Starts the AkerMCP server {c.ServerVersion}, profile {c.Profile}." + projectNote);
-                case ConnectionKind.Installed:
-                    return ($"Uses server {c.ServerVersion}", Warning,
-                        $"This plugin is {_pluginVersion}. Update points {row.Client.DisplayName} at server {_pluginVersion}." + projectNote);
-                case ConnectionKind.Npx:
-                    return ("Connected (npx)" + ProfileNote(), Ok,
-                        $"Starts npx aker-mcp@latest, which follows new releases by itself; profile {c.Profile}." + projectNote);
-                case ConnectionKind.DotnetTool:
-                    return ("Connected (dotnet tool)" + ProfileNote(), Ok,
-                        $"Starts the .NET global tool aker-mcp (update it with: dotnet tool update -g AkerMcp.Server); profile {c.Profile}." + projectNote);
-                case ConnectionKind.Broken:
-                case ConnectionKind.Unreadable:
-                    return ("Cannot start", Error, c.Summary + projectNote);
-                default:
-                    return ("Your own setup", Muted, c.Summary + $" (profile {c.Profile})." + projectNote);
-            }
-        }
-
-        private RowAction ActionFor(ClientRow row)
-        {
-            var c = row.Connection;
-            switch (c.Kind)
-            {
-                case ConnectionKind.NotConfigured: return RowAction.Connect;
-                case ConnectionKind.Unreadable: return RowAction.None;
-                case ConnectionKind.Broken: return RowAction.Repair;
-                case ConnectionKind.Installed:
-                    if (!c.RunsVersion(_pluginVersion)) return RowAction.Update;
-                    return c.Profile != SelectedProfile ? RowAction.Apply : RowAction.Disconnect;
-                case ConnectionKind.Npx:
-                case ConnectionKind.DotnetTool:
-                    return c.Profile != SelectedProfile ? RowAction.Apply : RowAction.Disconnect;
-                default: return RowAction.Replace;
-            }
-        }
-
-        private (string label, string tooltip) Label(RowAction action) => action switch
-        {
-            RowAction.Connect => ("Connect", $"Install the AkerMCP server {_pluginVersion} if needed and add it to this client. The file is backed up first."),
-            RowAction.Update => ("Update", $"Point this client at the AkerMCP server {_pluginVersion}, the version of this plugin."),
-            RowAction.Apply => ("Apply", $"Switch this client to the '{SelectedProfile}' tool profile chosen under Advanced."),
-            RowAction.Disconnect => ("Disconnect", "Remove the 'game-engine' entry from this client. Its other servers are left alone."),
-            RowAction.Repair => ("Repair", $"Point this client at the AkerMCP server {_pluginVersion}, which this plugin installs."),
-            RowAction.Replace => ("Replace", $"Replace your own entry with the AkerMCP server {_pluginVersion} that this plugin manages. The file is backed up first."),
-            _ => ("", ""),
-        };
-
-        private void Run(ClientRow row, RowAction action)
-        {
-            if (action == RowAction.Disconnect)
-            {
-                var removed = McpConfigPatcher.Remove(row.Client);
-                SetBanner(removed.Message, !removed.Success);
-                RescanClients();
-                return;
-            }
-
-            // A new profile for an npx or global-tool entry keeps the launcher it has: Apply is not a way to switch to the
-            // installed server (Replace would be, and it is not offered for these).
-            if (action == RowAction.Apply && row.Connection.Kind == ConnectionKind.Npx)
-            {
-                ConfigureWith(row.Client, McpServerLaunchSpec.NpxLatest(SelectedProfile));
-                return;
-            }
-            if (action == RowAction.Apply && row.Connection.Kind == ConnectionKind.DotnetTool)
-            {
-                ConfigureWith(row.Client, McpServerLaunchSpec.DotnetTool(SelectedProfile));
-                return;
-            }
-
-            if (ServerInstall.RuntimeId == null)
-            {
-                SetBanner("There is no prebuilt AkerMCP server for this computer: build it from source (see the Setup guide under Advanced).", true);
-                return;
-            }
-
-            if (ServerInstall.IsInstalled(_pluginVersion))
-            {
-                ConfigureWithInstalledServer(row.Client);
-                return;
-            }
-
-            if (!_waitingForServer.Contains(row.Client)) _waitingForServer.Add(row.Client);
-            if (_downloading) return;
-
-            _downloading = true;
-            _downloadProgress = 0;
-            _progress.Value = 0;
-            _progress.Visible = true;
-            SetBanner(null, false);
-            ShowRows(force: true); // the buttons wait for the download
-
-            // Reports can arrive out of order: keep the furthest one.
-            var progress = new Progress<double>(p => _fromWorkers.Enqueue(() => { if (p > _downloadProgress) _downloadProgress = p; }));
-            var version = _pluginVersion;
-            ServerInstall.EnsureAsync(version, progress).ContinueWith(t =>
-            {
-                var error = t.Exception?.GetBaseException();
-                _fromWorkers.Enqueue(() => OnServerReady(error));
+                _progress.Visible = true;
+                if (p * 100 > _progress.Value) _progress.Value = p * 100;
             });
-        }
-
-        private void OnServerReady(Exception? error)
-        {
-            _downloading = false;
+            SetBanner(null, false);
+            var running = _panel.RunAsync(row, progress);
+            if (!running.IsCompleted) ShowRows(force: true); // a download: the buttons wait for it
+            RowOutcome outcome;
+            try { outcome = await running; }
+            catch (Exception e) { outcome = new RowOutcome(e.Message, true); }
             _progress.Visible = false;
-            var clients = _waitingForServer.ToList();
-            _waitingForServer.Clear();
-
-            if (error != null)
-            {
-                SetBanner($"Could not download the AkerMCP server {_pluginVersion}: {error.Message}\n" +
-                          $"Check the connection and try again, or download AkerMcp.Server-{ServerInstall.RuntimeId}.zip from the " +
-                          "Releases page and run 'AkerMcp.Server setup' from the unpacked folder.", true);
-                ShowRows(force: true);
-                return;
-            }
-
-            foreach (var client in clients)
-                ConfigureWithInstalledServer(client);
+            _progress.Value = 0;
+            SetBanner(outcome.Message, outcome.IsError);
+            ShowRows(force: true);
         }
-
-        private void ConfigureWithInstalledServer(AiClientDefinition client) =>
-            ConfigureWith(client, McpServerLaunchSpec.Executable(ServerInstall.ExecutablePath(_pluginVersion), SelectedProfile));
-
-        private void ConfigureWith(AiClientDefinition client, McpServerLaunchSpec spec)
-        {
-            var result = McpConfigPatcher.Configure(client, spec);
-            SetBanner(result.Message, !result.Success);
-            RescanClients();
-        }
-
-        /// <summary>Existence and timestamp of every client config: a file stat each, no parsing.</summary>
-        private static string ConfigSignature() =>
-            string.Join("|", AiClientCatalog.All.Select(c =>
-            {
-                try { return File.Exists(c.ConfigPath) ? File.GetLastWriteTimeUtc(c.ConfigPath).Ticks.ToString() : "-"; }
-                catch (Exception) { return "?"; }
-            }));
 
         /// <summary>
         /// Once per editor start: say so in the Output when an AI client still starts a server older or newer than this
@@ -472,14 +297,8 @@ namespace AkerMcp.GodotAdapter
         {
             try
             {
-                foreach (var client in AiClientCatalog.All)
-                {
-                    if (!client.IsInstalled) continue;
-                    var connection = AiConnection.Classify(McpConfigPatcher.Inspect(client));
-                    if (connection.Kind == ConnectionKind.Installed && !connection.RunsVersion(pluginVersion))
-                        GD.Print($"[AkerMcp] {client.DisplayName} still starts the AkerMCP server {connection.ServerVersion}; this plugin is {pluginVersion}. " +
-                                 "Open the AkerMCP tab of the bottom panel and click Update next to it.");
-                }
+                foreach (var line in ConnectPanel.ClientsOnOtherVersions(pluginVersion, "Open the AkerMCP tab of the bottom panel"))
+                    GD.Print("[AkerMcp] " + line);
             }
             catch (Exception ex)
             {
@@ -519,6 +338,14 @@ namespace AkerMcp.GodotAdapter
         private static Color Warning => ThemeColor("warning_color", new Color(0.95f, 0.78f, 0.3f));
         private static Color Error => ThemeColor("error_color", new Color(1f, 0.45f, 0.4f));
         private static Color Muted => new Color(0.65f, 0.65f, 0.65f);
+
+        private static Color ColorOf(RowTone tone) => tone switch
+        {
+            RowTone.Ok => Ok,
+            RowTone.Warning => Warning,
+            RowTone.Error => Error,
+            _ => Muted,
+        };
     }
 }
 #endif

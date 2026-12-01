@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Threading;
 using System.Threading.Tasks;
 using AkerMcp.Server;
 using AkerMcp.Shared.Protocol;
@@ -28,7 +29,126 @@ namespace AkerMcp.Loopback
             SharedTwins(check);
             Deadlines(check);
             ConfigPatching(check);
+            await ConnectPanelChecks(check);
             await ErrorsReachTheCaller(call, check);
+        }
+
+        // ---- ConnectPanel: the Connect panel Godot's dock and Game Studio's window draw ----
+        // What each row offers and what its button does, against clients and a server folder of the test's own: a panel
+        // whose row says Connect and writes nothing, or downloads twice at once, is a dead or a broken button in two editors.
+        private static async Task ConnectPanelChecks(Action<string, bool, string?> check)
+        {
+            var tmpDir = Path.Combine(Path.GetTempPath(), "akermcp-panel-test-" + Guid.NewGuid().ToString("N"));
+            var home = Path.Combine(tmpDir, "server");
+            var previousHome = Environment.GetEnvironmentVariable(ServerInstall.RootVariable);
+            Environment.SetEnvironmentVariable(ServerInstall.RootVariable, home);
+            try
+            {
+                const string version = "9.8.7";
+                var rid = ServerInstall.RuntimeId ?? "win-x64";
+                AiClientDefinition Client(string id)
+                {
+                    var dir = Path.Combine(tmpDir, id);
+                    Directory.CreateDirectory(dir);
+                    return new AiClientDefinition(id, id, Path.Combine(dir, "config.json"), dir, "mcpServers");
+                }
+                var fresh = Client("fresh");
+                var older = Client("older");
+                var absent = new AiClientDefinition("absent", "absent", Path.Combine(tmpDir, "absent", "config.json"), Path.Combine(tmpDir, "absent"));
+                var oldExe = ServerInstall.ExecutablePath("1.0.0", home, rid);
+                Directory.CreateDirectory(Path.GetDirectoryName(oldExe)!);
+                File.WriteAllText(oldExe, "old");
+                McpConfigPatcher.Configure(older, McpServerLaunchSpec.Executable(oldExe));
+
+                var profile = "standard";
+                var downloads = 0;
+                var gate = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+                async Task FakeDownload(string url, string destination, IProgress<double>? progress, CancellationToken ct)
+                {
+                    Interlocked.Increment(ref downloads);
+                    progress?.Report(0.5);
+                    await gate.Task;
+                    using var archive = System.IO.Compression.ZipFile.Open(destination, System.IO.Compression.ZipArchiveMode.Create);
+                    using (var w = new StreamWriter(archive.CreateEntry(ServerInstall.ExecutableName).Open())) w.Write("binary");
+                    progress?.Report(1.0);
+                }
+                var panel = new ConnectPanel(version, () => profile, () => new[] { fresh, older, absent }, FakeDownload);
+                panel.Rescan();
+                ClientRow Row(string id) => panel.Rows.First(r => r.Client.Id == id);
+
+                check("panel: a client not set up offers Connect, one on an older server Update; one not installed is hidden",
+                    Row("fresh").Action == RowAction.Connect && Row("fresh").Tone == RowTone.Muted
+                    && Row("older").Action == RowAction.Update && Row("older").Tone == RowTone.Warning && Row("older").Text.Contains("1.0.0")
+                    && panel.Visible(false).All(r => r.Client.Id != "absent") && panel.Visible(true).Any(r => r.Client.Id == "absent"),
+                    string.Join(" | ", panel.Rows.Select(r => $"{r.Client.Id}:{r.Action}:{r.Text}")));
+
+                // Connect with no server installed: one download, a second press meanwhile refused, the config written after.
+                var reports = new List<double>();
+                var connecting = panel.RunAsync(Row("fresh"), new SyncProgress(reports));
+                // The second press answers at once; one that waited for the download (a second one) would still be waiting.
+                var meanwhileTask = panel.RunAsync(Row("older"));
+                var answeredAtOnce = await Task.WhenAny(meanwhileTask, Task.Delay(2000)) == meanwhileTask;
+                var waitedForIt = !connecting.IsCompleted && panel.Downloading && answeredAtOnce;
+                gate.SetResult(true);
+                var meanwhile = await meanwhileTask;
+                var connected = await connecting;
+                var installed = ServerInstall.ExecutablePath(version, home, rid);
+                var entry = File.ReadAllText(fresh.ConfigPath);
+                check("panel: Connect with no server downloads it once, a press during the download is refused, then the config points at it",
+                    waitedForIt && meanwhile.IsError && meanwhile.Message!.Contains("already being downloaded") && downloads == 1
+                    && !connected.IsError && File.Exists(installed) && entry.Contains("game-engine")
+                    && entry.Replace("\\\\", "\\").Contains(installed) && reports.Contains(0.5) && !panel.Downloading,
+                    $"waited {waitedForIt} | {meanwhile.Message} | downloads {downloads} | {connected.Message} | reports {string.Join(",", reports)}");
+
+                check("panel: after Connect the row says Connected and offers Disconnect; another profile offers Apply",
+                    Row("fresh").Action == RowAction.Disconnect && Row("fresh").Tone == RowTone.Ok
+                    && (profile = "full") == "full" && RescanAndGet(panel, "fresh").Action == RowAction.Apply,
+                    $"{Row("fresh").Action} {Row("fresh").Text}");
+                profile = "standard";
+                panel.Rescan();
+
+                var updated = await panel.RunAsync(Row("older"));
+                check("panel: Update points the older client at the installed server of this version, with no download",
+                    !updated.IsError && downloads == 1 && File.ReadAllText(older.ConfigPath).Replace("\\\\", "\\").Contains(installed)
+                    && Row("older").Action == RowAction.Disconnect, $"{updated.Message} | downloads {downloads}");
+
+                var removed = await panel.RunAsync(Row("fresh"));
+                check("panel: Disconnect takes the entry out, and the row offers Connect again",
+                    !removed.IsError && !File.ReadAllText(fresh.ConfigPath).Contains("game-engine") && Row("fresh").Action == RowAction.Connect,
+                    removed.Message);
+
+                var unchanged = panel.RescanIfChanged();
+                File.SetLastWriteTimeUtc(fresh.ConfigPath, DateTime.UtcNow.AddMinutes(1));
+                var changed = panel.RescanIfChanged();
+                check("panel: the configs are read again only when a file's timestamp moves", !unchanged && changed, $"unchanged {unchanged}, changed {changed}");
+
+                var failing = new ConnectPanel("9.8.8", () => "standard", () => new[] { fresh },
+                    (u, d, p, c) => throw new System.Net.Http.HttpRequestException("no network here"));
+                failing.Rescan();
+                var refused = await failing.RunAsync(failing.Rows[0]);
+                check("panel: a download that fails says why, writes nothing and leaves the panel ready for another press",
+                    refused.IsError && refused.Message!.Contains("no network here") && !failing.Downloading
+                    && !File.ReadAllText(fresh.ConfigPath).Contains("game-engine"), refused.Message);
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable(ServerInstall.RootVariable, previousHome);
+                try { Directory.Delete(tmpDir, true); } catch { /* the temp folder */ }
+            }
+        }
+
+        private static ClientRow RescanAndGet(ConnectPanel panel, string id)
+        {
+            panel.Rescan();
+            return panel.Rows.First(r => r.Client.Id == id);
+        }
+
+        /// <summary>Progress reported on the caller's thread, in order (Progress&lt;T&gt; posts to the thread pool).</summary>
+        private sealed class SyncProgress : IProgress<double>
+        {
+            private readonly List<double> _reports;
+            public SyncProgress(List<double> reports) => _reports = reports;
+            public void Report(double value) { lock (_reports) _reports.Add(value); }
         }
 
         // ---- GenericSerializer: a value that does not fit is an error, never a zero ----
