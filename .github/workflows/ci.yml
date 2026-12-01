@@ -64,6 +64,9 @@ jobs:
       - name: Documentation links
         run: node tools/check-doc-links.mjs
 
+      - name: The Python plugs' shared core
+        run: node tools/sync-python-core.mjs --check
+
   linux:
     runs-on: ubuntu-latest
     timeout-minutes: 15

@@ -1,32 +1,20 @@
-# The plug: Blender's side of the `aker-mcp remote` protocol (docs/remote.md). It connects to the bridge over a local
-# WebSocket on a thread of its own, and every request runs on Blender's main thread, in update(): the addon calls it
-# from a timer, a background script from its own loop. bpy is never touched from another thread.
-import ast
+# Blender's side of the `aker-mcp remote` protocol (docs/remote.md): the scene, values, properties, methods, capture
+# and the timeline, as an engine for the shared core (core/rpc.py), which connects on a thread of its own and runs every
+# request on Blender's main thread in update(): the addon calls it from a timer, a background script from its own loop.
+# bpy is never touched from another thread.
 import base64
 import contextlib
 import fnmatch
-import io
-import json
 import math
 import os
-import queue
-import sys
 import tempfile
-import threading
 import time
-import traceback
 
 import bpy
 import mathutils
 
-from .ws import Refused, WebSocket, WebSocketError
-
-PROTOCOL = 1
-_OUTPUT_LIMIT = 64 * 1024
-
-
-class RequestError(Exception):
-    """A request the plug refuses: its message is the tool's error, as the AI reads it."""
+from .core import rpc, script
+from .core.rpc import RequestError
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -592,84 +580,13 @@ def _globals(log):
     }
 
 
-def _as_function(code):
-    """The code as the body of a function: 'return x' works, and a last bare expression is returned too."""
-    tree = ast.parse(code, "<execute>", "exec")
-    body = tree.body or [ast.Pass()]
-    last = body[-1]
-    if isinstance(last, ast.Expr):
-        body[-1] = ast.copy_location(ast.Return(value=last.value), last)
-    extra = {"type_params": []} if "type_params" in ast.FunctionDef._fields else {}
-    func = ast.FunctionDef(name="__aker_execute__", args=ast.arguments(posonlyargs=[], args=[], vararg=None, kwonlyargs=[],
-                                                                       kw_defaults=[], kwarg=None, defaults=[]),
-                           body=body, decorator_list=[], returns=None, **extra)
-    module = ast.Module(body=[func], type_ignores=[])
-    ast.fix_missing_locations(module)
-    return compile(module, "<execute>", "exec")
-
-
-@contextlib.contextmanager
-def _deadline(timeout_ms):
-    """Python has no way to stop a thread: a trace function checks the time at every line and raises past it. A call
-    into Blender's C code (a render) runs to its end; the line after it stops."""
-    if not timeout_ms or timeout_ms <= 0:
-        yield
-        return
-    until = time.monotonic() + timeout_ms / 1000.0
-    previous = sys.gettrace()
-
-    def tracer(frame, event, arg):
-        if time.monotonic() > until:
-            raise TimeoutError(f"the script ran past its {timeout_ms} ms (timeout_ms)")
-        return tracer
-
-    sys.settrace(tracer)
-    try:
-        yield
-    finally:
-        sys.settrace(previous)
-
-
 def execute(code, timeout_ms):
-    output = io.StringIO()
-
-    def log(*parts):
-        print(*parts, file=output)
-
-    started = time.monotonic()
-    try:
-        compiled = _as_function(code)
-    except SyntaxError as e:
-        return {"success": False, "returnValue": None, "output": "", "error": f"SyntaxError: {e.msg} (line {e.lineno})"}
-    scope = _globals(log)
-    try:
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output), _deadline(timeout_ms):
-            exec(compiled, scope)
-            value = scope["__aker_execute__"]()
-        result = {"success": True, "returnValue": to_json(value), "error": None}
-    except Exception as e:  # the script's own error is the answer, not the plug's
-        frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == "<execute>"]
-        where = f" (line {frames[-1].lineno})" if frames else ""
-        result = {"success": False, "returnValue": None, "error": f"{type(e).__name__}: {e}{where}"}
-    text = output.getvalue()
-    if len(text) > _OUTPUT_LIMIT:
-        text = text[:_OUTPUT_LIMIT] + f"\n... ({len(text) - _OUTPUT_LIMIT} more characters)"
-    result["output"] = text
-    result["elapsedMs"] = int((time.monotonic() - started) * 1000)
-    return result
+    return script.execute(code, timeout_ms, _globals, to_json)
 
 
 def evaluate(expressions, timeout_ms):
     """Every expression in the same frame, each its own error."""
-    scope = _globals(lambda *a: None)
-    out = []
-    with _deadline(timeout_ms):
-        for expression in expressions:
-            try:
-                out.append({"value": to_json(eval(compile(str(expression), "<probe>", "eval"), scope))})
-            except Exception as e:
-                out.append({"error": f"{type(e).__name__}: {e}"})
-    return out
+    return script.evaluate(expressions, timeout_ms, _globals(lambda *a: None), to_json)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -815,206 +732,27 @@ class Playback:
 
 
 # ---------------------------------------------------------------------------------------------------------------------
-# The plug
+# The engine, for the core
 # ---------------------------------------------------------------------------------------------------------------------
 
-class Plug:
-    """Connects to the bridge at `url` and serves it. start() opens the connection on a thread of its own (retrying
-    while the bridge is away); update(), on Blender's main thread, runs what arrived."""
+class BlenderEngine:
+    """What the core's Plug serves: Blender's hello, its methods, and the timeline's clock at every update()."""
 
-    def __init__(self, url, on_status=None):
-        self.url = url
-        self.status = "disconnected"
-        self.error = None
-        self._on_status = on_status
-        self._socket = None
-        self._thread = None
-        self._stop = threading.Event()
-        self._inbox = queue.Queue()
-        self._hello = None
-        self._next_id = 1
+    def __init__(self):
         self._play = Playback()
-        self._stderr = None
-        self._logs_this_second = (0.0, 0, 0)
 
-    # ---- life ----------------------------------------------------------------------------------------------------
-
-    def start(self):
-        if self._thread is not None and self._thread.is_alive():
-            return
-        self._hello = self._hello_params()  # read here, on the main thread: bpy is not for the socket's thread
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="AkerMCP plug", daemon=True)
-        self._thread.start()
-
-    def stop(self):
-        self._stop.set()
-        ws = self._socket
-        if ws is not None:
-            ws.close()
-        if self._thread is not None:
-            self._thread.join(timeout=2.0)
-        self._thread = None
-        self._uninstall_stderr()
-        self._set_status("disconnected")
-
-    @property
-    def stopped(self):
-        return self._stop.is_set()
-
-    def _hello_params(self):
+    def hello(self):
         project = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else None
         return {
-            "protocol": PROTOCOL, "engine": "Blender", "version": bpy.app.version_string, "language": "python",
+            "engine": "Blender", "version": bpy.app.version_string, "language": "python",
             "capabilities": ["execute", "capture", "play", "selection"],
             "project": project, "window": "Blender", "pid": os.getpid(),
         }
 
-    def _set_status(self, status, error=None):
-        self.status, self.error = status, error
-        if self._on_status is not None:
-            self._inbox.put(("status", None))
-
-    # ---- the socket's thread ---------------------------------------------------------------------------------------
-
-    def _run(self):
-        delay = 1.0
-        while not self._stop.is_set():
-            try:
-                self._set_status("connecting")
-                ws = WebSocket(self.url)
-                self._socket = ws
-                ws.send_text(json.dumps({"jsonrpc": "2.0", "id": "hello", "method": "hello", "params": self._hello}))
-                answer = json.loads(ws.recv() or "null")
-                if not isinstance(answer, dict) or answer.get("error") is not None:
-                    raise WebSocketError(f"the bridge refused the hello: {(answer or {}).get('error')}")
-                self._set_status("connected")
-                self._inbox.put(("connected", None))
-                delay = 1.0
-                while not self._stop.is_set():
-                    text = ws.recv()
-                    if text is None:
-                        break
-                    try:
-                        self._inbox.put(("message", json.loads(text)))
-                    except ValueError:
-                        pass  # not JSON: nothing to answer
-            except Refused as e:
-                # A wrong token or origin will not get better by itself; another plug on the bridge may go away.
-                self._set_status("refused", str(e))
-                if e.status in (401, 403):
-                    self._stop.set()
-                    break
-            except (OSError, WebSocketError, ValueError) as e:
-                self._set_status("disconnected", str(e))
-            finally:
-                if self._socket is not None:
-                    self._socket.close()
-                    self._socket = None
-                self._inbox.put(("disconnected", None))
-            if self._stop.wait(delay):
-                break
-            delay = min(delay * 2, 10.0)
-
-    # ---- the main thread -------------------------------------------------------------------------------------------
-
-    def update(self, budget_s=0.05):
-        """Runs what the bridge asked, on the calling (main) thread. Returns how many requests ran."""
+    def tick(self):
         self._play.tick()
-        ran = 0
-        until = time.monotonic() + budget_s
-        while time.monotonic() < until or ran == 0:
-            try:
-                kind, message = self._inbox.get_nowait()
-            except queue.Empty:
-                break
-            if kind == "connected":
-                self._install_stderr()
-            elif kind == "disconnected":
-                self._uninstall_stderr()
-            elif kind == "status" and self._on_status is not None:
-                self._on_status(self.status, self.error)
-            elif kind == "message":
-                self._serve(message)
-                ran += 1
-        return ran
 
-    def _serve(self, message):
-        if not isinstance(message, dict) or "method" not in message or "id" not in message:
-            return  # an answer or a notification: the bridge sends neither, after the hello
-        try:
-            result = self._dispatch(message["method"], message.get("params") or {})
-            reply = {"jsonrpc": "2.0", "id": message["id"], "result": result}
-        except RequestError as e:
-            reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": str(e)}}
-        except Exception as e:  # Blender's own error, said as it is
-            reply = {"jsonrpc": "2.0", "id": message["id"], "error": {"code": -32000, "message": f"{type(e).__name__}: {e}"}}
-        self._send(reply)
-
-    def _send(self, payload):
-        ws = self._socket
-        if ws is None:
-            return
-        try:
-            ws.send_text(json.dumps(payload, allow_nan=False, default=repr))
-        except (OSError, ConnectionError, ValueError):
-            pass  # the connection is gone; the socket's thread reconnects
-
-    def log(self, level, text):
-        """A line for get_console_logs. Past 100 a second, the rest are counted."""
-        now = time.monotonic()
-        start, sent, dropped = self._logs_this_second
-        if now - start >= 1.0:
-            if dropped:
-                self._send({"jsonrpc": "2.0", "method": "log", "params": {"level": "warning", "message": f"({dropped} more lines dropped)"}})
-            start, sent, dropped = now, 0, 0
-        if sent >= 100:
-            self._logs_this_second = (start, sent, dropped + 1)
-            return
-        self._logs_this_second = (start, sent + 1, dropped)
-        self._send({"jsonrpc": "2.0", "method": "log", "params": {"level": level, "message": text}})
-
-    # Blender prints a script's errors (a driver's, an addon's, an operator's) to stderr: they are sent as errors too.
-    def _install_stderr(self):
-        if self._stderr is not None:
-            return
-        plug = self
-
-        class Tee(io.TextIOBase):
-            def __init__(self, inner):
-                self.inner = inner
-                self.line = ""
-                self.busy = threading.local()
-
-            def write(self, text):
-                self.inner.write(text)
-                if getattr(self.busy, "on", False):
-                    return len(text)
-                self.busy.on = True
-                try:
-                    self.line += text
-                    while "\n" in self.line:
-                        line, self.line = self.line.split("\n", 1)
-                        if line.strip():
-                            plug.log("error", line)
-                finally:
-                    self.busy.on = False
-                return len(text)
-
-            def flush(self):
-                self.inner.flush()
-
-        self._stderr = sys.stderr
-        sys.stderr = Tee(sys.stderr)
-
-    def _uninstall_stderr(self):
-        if self._stderr is not None:
-            sys.stderr = self._stderr
-            self._stderr = None
-
-    # ---- the methods -----------------------------------------------------------------------------------------------
-
-    def _dispatch(self, method, p):
+    def dispatch(self, method, p):
         if method == "scene.roots":
             return [node_info(o) for o in _scene().objects if o.parent is None]
         if method == "scene.node":
@@ -1048,11 +786,11 @@ class Plug:
             self._undo_step(f"AkerMCP: {p.get('method')}")
             return to_json(result)
         if method == "execute":
-            result = execute(str(p.get("code") or ""), _timeout(p))
+            result = execute(str(p.get("code") or ""), script.timeout_of(p))
             self._undo_step("AkerMCP: execute")
             return result
         if method == "evaluate":
-            return evaluate(list(p.get("expressions") or []), _timeout(p))
+            return evaluate(list(p.get("expressions") or []), script.timeout_of(p))
         if method == "capture":
             return capture(p.get("view") or "game")
         if method == "play.state":
@@ -1089,8 +827,7 @@ class Plug:
             pass
 
 
-def _timeout(p):
-    try:
-        return max(0, int(float(p.get("timeoutMs") or 5000)))
-    except (TypeError, ValueError):
-        return 5000
+
+def Plug(url, on_status=None):
+    """The plug for Blender: the core's, serving Blender."""
+    return rpc.Plug(url, BlenderEngine(), on_status)

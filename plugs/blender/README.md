@@ -39,6 +39,12 @@ Not served: input (Blender has no game to send keys to), `create_sprite` and `cr
 files. `create` makes `Empty`, `Cube`, `Sphere`, `IcoSphere`, `Plane`, `Cylinder`, `Cone`, `Monkey`, `Camera` and the
 four lights, without operators.
 
+## The shared core
+
+`akermcp_blender/core` is a copy of [`plugs/python/akermcp_core`](../python/akermcp_core): the WebSocket, the protocol
+with its main-thread pump, and execute/evaluate, shared with the Unreal plug. Change it there and run
+`node tools/sync-python-core.mjs`; CI fails when a copy differs.
+
 ## Tests
 
 `test/e2e.mjs` runs the bridge, Blender with the plug and the MCP server, and drives Blender through the tools as an AI
