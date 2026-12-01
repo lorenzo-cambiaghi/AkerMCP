@@ -94,6 +94,11 @@ Not covered yet:
 - [ ] **Ctrl+Z from the keyboard in an open editor**, and the Edit menu's label. `Undo.PerformUndo`
       is the same operation, but it has only been driven from the checks.
 - [ ] **Play Mode.** `set_property` records undo there too, and it only marks assets changed.
+- [ ] **`add_primitive` on Godot and Stride.** Each variant compiles (Godot.NET.Sdk 4.4, Stride's runtime DLLs);
+      none has been attached to a node or entity and played. On Stride `add_primitive` needs `path`.
+- [ ] **Godot `set_property` on a script's exported fields.** In the editor a C# script without `[Tool]` is a
+      placeholder: its node is the engine class, so reflection does not find `MoveSpeed`. A fallback to Godot's
+      own `Set`/`Get` would cover it, and GDScript nodes too; until then the hint says `node.Set` in `execute`.
 - [ ] **DontDestroyOnLoad paths.** They join the roots in Play Mode, which batchmode does not enter: the
       siblings `Name[i]`, additive scenes, Prefab Mode, disabled objects in `query` and an undefined tag are
       checked; a persistent manager is not. Stride's and Godot's paths use the same rule (`ScenePaths`) and

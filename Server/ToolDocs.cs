@@ -141,9 +141,8 @@ namespace AkerMcp.Server
             ["add_primitive"] =
                 "Write a vetted gameplay script for the connected engine instead of hand-writing it. " +
                 "No id lists the catalog (platformer_controller_2d, auto_runner_2d, camera_follow_2d, " +
-                "killzone_2d, score_overlay); id writes it (path optional). Then refresh_scripts, add " +
-                "the component (execute: obj.AddComponent<T>()) and set its fields. Unity primitives " +
-                "use the legacy Input Manager.",
+                "killzone_2d, score_overlay); id writes the variant for Unity, Godot or Stride (path optional, " +
+                "required on Stride) and says how to attach it and which fields to set.",
 
             ["new_scene"] =
                 "Create a fresh scene; two_d=true (default) sets up a 2D camera. save_path (an engine " +

@@ -1530,7 +1530,12 @@ namespace AkerMcp.Server
             // No id -> list the catalog.
             if (string.IsNullOrWhiteSpace(id))
             {
-                var list = PrimitiveCatalog.All.Select(p => new { id = p.Id, summary = p.Summary, fields = p.Fields, engines = p.Variants.Keys });
+                var list = PrimitiveCatalog.All.Select(p => new
+                {
+                    id = p.Id,
+                    summary = p.Summary,
+                    fields = p.Variants.ToDictionary(v => v.Key, v => v.Value.Fields),
+                });
                 return ToolResult.Text("Available gameplay primitives (call add_primitive with an 'id'):\n" +
                     JsonSerializer.Serialize(list, _jsonOptions));
             }
@@ -1550,25 +1555,53 @@ namespace AkerMcp.Server
             if (engineKey == null)
                 return ToolResult.Error($"The connected engine ('{_engine.ConnectedEngine?.Engine}') has no primitives " +
                                         $"(available for: {string.Join(", ", prim.Variants.Keys)}).");
-            if (!prim.Variants.TryGetValue(engineKey, out var source))
+            if (!prim.Variants.TryGetValue(engineKey, out var variant))
                 return ToolResult.Error($"No '{id}' variant for engine '{engineKey}' yet (available for: {string.Join(", ", prim.Variants.Keys)}).");
 
             // An empty path is no path: the variant's default, not a write to "".
-            var path = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("path", out var pEl)
-                && pEl.ValueKind == JsonValueKind.String && !string.IsNullOrWhiteSpace(pEl.GetString())
-                    ? pEl.GetString()!.Trim() : prim.DefaultFile;
+            var requested = a.ValueKind == JsonValueKind.Object && a.TryGetProperty("path", out var pEl)
+                && pEl.ValueKind == JsonValueKind.String ? pEl.GetString() : null;
+            var path = PrimitivePath(engineKey, variant, requested, out var pathError);
+            if (path == null) return ToolResult.Error(pathError!);
 
-            var writeArgs = JsonSerializer.SerializeToElement(new { path, content = source });
+            var writeArgs = JsonSerializer.SerializeToElement(new { path, content = variant.Source });
             var res = await _engine.ForwardToolCall(IpcConstants.Methods.WriteScript, writeArgs, ct);
             if (res.IsError) return res;
 
             var writeText = res.Content.Count > 0 ? res.Content[0].Text : "";
             return ToolResult.Text(
                 $"Added primitive '{prim.Id}' -> {path}\n{writeText}\n" +
-                $"Configurable public fields: {string.Join(", ", prim.Fields)}\n" +
-                "NEXT: call refresh_scripts, then add the component to your object and set fields via execute/set_property.");
+                $"Configurable fields: {string.Join(", ", variant.Fields)}\n" +
+                $"NEXT: {PrimitiveNext(variant, path)}");
         }
 
+        /// <summary>
+        /// Where add_primitive writes a variant, relative to the project, or null with the reason. "res://" is taken off a
+        /// Godot path (scenes are written that way, and write_script took it for a folder called "res:"); an absolute path is
+        /// refused, since the hint has to name it relative to the project; on Stride there is no default, because the game's
+        /// code project is named after the game.
+        /// </summary>
+        internal static string? PrimitivePath(string engineKey, PrimitiveCatalog.Variant variant, string? requested, out string? error)
+        {
+            error = null;
+            var path = string.IsNullOrWhiteSpace(requested) ? variant.DefaultFile : requested!.Trim();
+            if (path == null)
+            {
+                error = $"On {engineKey}, give 'path': a file inside the game's own code project, where it is compiled " +
+                        "(on Stride the folder next to the .sln named after the game, e.g. 'MyGame.Game/Scripts/" +
+                        $"{PrimitiveCatalog.ClassName(variant.Source)}.cs').";
+                return null;
+            }
+            if (path.StartsWith("res://", StringComparison.OrdinalIgnoreCase)) path = path.Substring("res://".Length);
+            if (System.IO.Path.IsPathRooted(path))
+            {
+                error = $"'{path}' is absolute: give the path relative to the project, e.g. '{variant.DefaultFile ?? "MyGame.Game/Scripts/X.cs"}'.";
+                return null;
+            }
+            return path.Replace('\\', '/');
+        }
+
+        internal static string PrimitiveNext(PrimitiveCatalog.Variant variant, string path) => variant.Next.Replace("{path}", path);
         private async Task<ToolResult> HandleSwitchBuildTarget(JsonElement? args, CancellationToken ct)
         {
             // Switching the active target can recompile scripts and reload the domain,

@@ -117,6 +117,46 @@ namespace AkerMcp.Loopback
                 Check($"profile {profile}: {kept.Count} tools, tools/list {size} chars within {budget[profile]}",
                     size <= budget[profile] && kept.Count + dropped.Count == registered.Count);
             }
+            // add_primitive: every primitive for every engine, each variant consistent with itself. A field the source does
+            // not declare is one set_property cannot find; a file not named after its class does not load in Unity or Godot.
+            var primitiveProblems = new List<string>();
+            foreach (var p in PrimitiveCatalog.All)
+            {
+                foreach (var engineName in new[] { "unity", "godot", "stride" })
+                {
+                    if (!p.Variants.TryGetValue(engineName, out var v)) { primitiveProblems.Add($"{p.Id}: no {engineName}"); continue; }
+                    var cls = PrimitiveCatalog.ClassName(v.Source);
+                    if (cls.Length == 0) primitiveProblems.Add($"{p.Id}/{engineName}: no class");
+                    if (v.DefaultFile != null && System.IO.Path.GetFileNameWithoutExtension(v.DefaultFile) != cls)
+                        primitiveProblems.Add($"{p.Id}/{engineName}: file {v.DefaultFile} is not named after {cls}");
+                    if (engineName != "stride" && v.DefaultFile == null) primitiveProblems.Add($"{p.Id}/{engineName}: no default file");
+                    if (string.IsNullOrWhiteSpace(v.Next)) primitiveProblems.Add($"{p.Id}/{engineName}: no next step");
+                    foreach (var field in v.Fields)
+                    {
+                        var declared = System.Text.RegularExpressions.Regex.IsMatch(v.Source,
+                            (engineName == "godot" ? @"\[Export\]\s+public\s+" : @"public\s+") + @"[\w<>?]+\s+" + field + @"\b");
+                        if (!declared) primitiveProblems.Add($"{p.Id}/{engineName}: field {field} is not declared {(engineName == "godot" ? "[Export] public" : "public")}");
+                    }
+                }
+            }
+            Check("every primitive has a Unity, a Godot and a Stride variant, each declaring the fields it lists, in a file named after its class",
+                PrimitiveCatalog.All.Count == 5 && primitiveProblems.Count == 0, string.Join("; ", primitiveProblems));
+
+            var platformer = PrimitiveCatalog.Find("platformer_controller_2d")!;
+            var godotVariant = platformer.Variants["godot"];
+            var fromRes = ToolRegistry.PrimitivePath("godot", godotVariant, "res://scripts/PlatformerController2D.cs", out _);
+            var strideMissing = ToolRegistry.PrimitivePath("stride", platformer.Variants["stride"], null, out var strideError);
+            var absolute = ToolRegistry.PrimitivePath("godot", godotVariant, "C:/Game/scripts/X.cs", out var absoluteError);
+            var unityDefault = ToolRegistry.PrimitivePath("unity", platformer.Variants["unity"], "  ", out _);
+            Check("add_primitive's paths: res:// is taken off a Godot path and the hint names it once; Stride needs a path; an absolute one is refused; a blank one is the default",
+                fromRes == "scripts/PlatformerController2D.cs"
+                && ToolRegistry.PrimitiveNext(godotVariant, fromRes).Contains("GD.Load<Script>(\"res://scripts/PlatformerController2D.cs\")")
+                && strideMissing == null && strideError!.Contains(".Game/Scripts/PlatformerController2D.cs")
+                && absolute == null && absoluteError!.Contains("relative")
+                && unityDefault == "Assets/Scripts/PlatformerController2D.cs"
+                && ToolRegistry.PrimitiveNext(platformer.Variants["unity"], unityDefault).Contains("Input Manager"),
+                $"{fromRes} | {strideError} | {absoluteError} | {unityDefault}");
+
             var (inc, _) = new ToolRegistry(engine).ApplyProfile("core", include: new[] { "playtest" }, exclude: new[] { "delete" });
             Check("include/exclude adjust a profile by name", inc.Contains("playtest") && !inc.Contains("delete"));
             var badProfile = false;
