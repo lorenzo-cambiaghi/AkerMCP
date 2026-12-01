@@ -489,8 +489,13 @@ namespace AkerMcp.Server
             // itself: wrapped into the C# script below they would not even parse there. Which engine it is, is known
             // only once connected: read while the pipe was down (a page reload, a server just started) it was nobody,
             // and the C# went out to the plug as soon as the connection came back.
-            if (!_engine.IsConnected)
-                await _engine.WaitForConnection(20_000, ct).ConfigureAwait(false);
+            // Still no engine after the wait: say so, rather than fall through to the C# path, which would wait as long
+            // again and could hand the wrapper to a JavaScript engine that came back in the meantime.
+            if (!_engine.IsConnected && !await _engine.WaitForConnection(20_000, ct).ConfigureAwait(false))
+            {
+                foreach (var i in live) results[i] = (null, $"{EngineConnection.EngineDisconnectedPrefix} No engine connected to read the probe in.");
+                return results;
+            }
             if (_engine.ConnectedEngine?.Language != null)
             {
                 var evaluated = await EvaluateInEngine(live.ConvertAll(i => CleanProbe(exprs[i]!)), ct);

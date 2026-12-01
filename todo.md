@@ -205,7 +205,7 @@ frames asked, create_sprite writing `public/aker` and placing a sprite, the cons
 origin in the same tab (still none once that page has loaded), a closed browser ending the bridge and its profile
 deleted, and a bridge killed outright taking its browser with it. With `attach()` from the app against
 `aker-mcp remote`: execute, the canvas captured at the end of a frame and once while frozen, a playtest with DOM key
-events. In Node (`npm test`, 14 tests): the plug against three.js, and its frame loop against a window and a clock the
+events. In Node (`npm test`, 20 tests): the plug against three.js, and its frame loop against a window and a clock the
 test moves by hand: a cancel within a frame, a step of 400 frames across thirty seconds of a slow page, the game's
 clock standing still while frozen, overlapping scripts' console, the mouse's button masks.
 
@@ -234,7 +234,7 @@ project taken from `--project` and not from the page's hello, Windows' device na
 
 ### C++ (`plugs/cpp`, `akermcp_plug.hpp`)
 
-Seen working on Windows with MSVC 14.51 (C++17, `/W4`, no warning from the header): its own checks (`plug_tests`, 17:
+Seen working on Windows with MSVC 14.51 (C++17, `/W4`, no warning from the header): its own checks (`plug_tests`, 19:
 JSON both ways under a comma-decimal C locale too and by JSON's own number grammar, the shortest number that reads
 back the same, the handshake's hash against RFC 6455's example, PNG, the capture's halving, the default query's tags,
 and the WebSocket client against a small server on the platform's sockets: a fragmented message with a ping inside, a
@@ -255,6 +255,48 @@ as "1,5" and dropped every request holding a fraction.
       included, on both. It has not run yet.
 - [ ] **Not sabotaged**: an answer kept from a connection that has ended (it would land in the next one's
       handshake), a request dropped once the bridge has stopped waiting for it, the send timeout of a stalled bridge.
+
+### After an outside review (December 2026)
+
+A review by another model (Gemini, through Antigravity) of the five commits above found 31 defects and as many small
+things; each was checked against the code before anything changed, and almost all are fixed. Among them: a link
+inside the project (a junction) that carried a sprite's write outside it; a Close frame sent beside a message still
+going out; a session left behind by a listener disposed mid-upgrade; JsonDocument buffers never returned to their pool
+(megabytes a capture); a plug's error given as a string that passed for a success; a negative timeout_ms that threw,
+or waited for ever; the probes falling to C# when the engine stayed away; the plug's iframes; the CSP bypass left on
+for any site the tab went to next (now never turned on: a page that forbids eval gets an execute that says so); a
+step cut by play and run on after it; frames the page asked for before the plug that could not be cancelled;
+autoAttach taking PMREMGenerator's environment scene, and never following the game to its next scene or React
+StrictMode's second renderer; a page restored from the back/forward cache whose old socket's close broke the new one;
+set_property writing NaN for a colour's missing channel and an Euler's order; a drag with no button held; the CDP
+keys' aliases and capitals; a step's three waits (plug, bridge, server) not growing with its frames; the npm
+launcher starting an old server for `remote` and `three`; in C++, select past FD_SETSIZE, a half-sent frame, a
+destructor blocked on the send lock, a 101 cut short taken as a connection, an underflow refused. Checks now: loopback
+385, the plug in Node 20, C++ 19, end to end three.js 20 and C++ 14.
+
+Seen failing with their fix sabotaged: in the plug, the step ended by play, the cancel of a frame the page asked for
+before the plug, the scene chosen by frames rather than draws, following the game to its next scene, the old socket's
+late close, a colour's kept channels, a drag's buttons; on the bridge, the link in the project, the project's own
+folder, an error given as a string, a negative timeout. Written and compiled, passing the runs above but never seen
+failing on purpose: this round's C++ fixes, the CDP keys and concurrent holds, the Close frame under the send gate, the
+listener's dispose race, the pool buffers, the probes' wait, the iframe guard, an IDN host's origin (not run at all).
+
+A 101 whose headers never end cannot be seen on this machine: its web filters (an antivirus's, a VPN's) hold back an
+HTTP answer that never ends, even on loopback, and the client gets nothing at all. The check asks only that no
+connection results; on CI, without filters, it is the "cut short" path that answers.
+
+Left as they are, and why:
+
+- **write_script through a link.** The same text-only check as the sprites' had: `write_script` is the editors'
+  too, and a Unity project's folders are linked on purpose (packages, shared assets). Refusing links there would break
+  real projects; the bridge's own writes refuse them.
+- **The local programs of the same user** reach an engine's pipe without the token, as they reach Unity's: the token
+  keeps the WebSocket. Said in docs/remote.md and on the bridge's console, not changed.
+- **Small ones, unfixed**: no cap on concurrent handshakes and no send timeout on the bridge's side (both local only);
+  an asset written but left when the plug's import fails; a 64 KB buffer allocated per message; call_method's numbers
+  read as doubles on a remote node (integers past 2^53); get_selection on a plug without selection answering "Nothing
+  selected"; a camera inside a rig that is not in the scene getting a #uuid path; RSV bits not checked, and Json's
+  operator== comparing text, in the C++ plug.
 
 Decided, not pending: the handshake and the tool descriptions name the remote case in fixed words ("an engine bridged
 by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`") instead of changing with the

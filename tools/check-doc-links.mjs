@@ -2,7 +2,7 @@
 // Checks the relative links of the README and docs/: every linked file exists, and every #anchor names a heading
 // (or an explicit id) of the file it points into, slugged the way GitHub slugs them. External links are not fetched.
 //
-//   node tools/check-doc-links.mjs [file.md ...]     (default: README.md and docs/*.md)
+//   node tools/check-doc-links.mjs [file.md ...]     (default: README.md, todo.md, docs/*.md and plugs/*/README.md)
 //
 // Exit code 1 lists each broken link with its file and line.
 import fs from "node:fs";
@@ -13,9 +13,13 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
 const files = process.argv.length > 2
   ? process.argv.slice(2).map((f) => path.resolve(f))
-  : [path.join(root, "README.md"), ...fs.readdirSync(path.join(root, "docs"))
+  : [path.join(root, "README.md"), path.join(root, "todo.md"), ...fs.readdirSync(path.join(root, "docs"))
       .filter((f) => f.endsWith(".md"))
-      .map((f) => path.join(root, "docs", f))];
+      .map((f) => path.join(root, "docs", f)),
+    // The plugs' own READMEs: npm and the repository's pages show them.
+    ...fs.readdirSync(path.join(root, "plugs"))
+      .map((p) => path.join(root, "plugs", p, "README.md"))
+      .filter((f) => fs.existsSync(f))];
 
 /** Text outside inline code spans gets `fn`; a code span is kept as it is, backticks included. */
 function outsideCode(text, fn) {

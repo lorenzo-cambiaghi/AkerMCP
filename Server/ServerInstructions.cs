@@ -155,7 +155,9 @@ loops and check the scene after a timeout.
 An engine bridged by `aker-mcp remote` is not C#: its `execute` takes the language that
 `engine_status` reports as `executeLanguage` (JavaScript, Python, Lua), with the
 globals its plug documents, and the probes of `sample_state`,
-`assert_state` and `playtest` are expressions in that language. Property paths and
+`assert_state` and `playtest` are expressions in that language. An engine with no
+scripting language (one written in C++) reports `path`: it runs no `execute`, and a
+probe is a scene path and a property path, `/Player:position.y`. Property paths and
 values are the plug's own: `inspect` first, as always.
 
 ## After writing or editing a script

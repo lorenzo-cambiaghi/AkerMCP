@@ -164,6 +164,15 @@ namespace AkerMcp.Loopback
             var call = await Tool("call_method", new { target = "/Player", method = "jump", args = new object[] { 3, new { boost = true } } });
             check("remote call_method: arguments and the result cross as JSON", call.Contains("\"height\":3") && call.Contains("boost"), call);
 
+            // An error that is a string is an error: it used to pass for a null result, and the call for a success.
+            var fizzle = await Tool("call_method", new { target = "/Player", method = "fizzle", args = Array.Empty<object>() });
+            check("remote: a plug's error given as a bare string is the call's error, not a null result",
+                fizzle.StartsWith("ERROR") && fizzle.Contains("fizzled"), fizzle);
+            // A negative timeout is none: it used to throw in the bridge after the script had been sent, or wait for ever.
+            var negative = await Tool("execute", new { code = "1 + 1", timeout_ms = -6000 });
+            check("remote execute with a negative timeout: run, not an exception or an endless wait",
+                negative.Contains("\"success\":true"), negative);
+
             var exec = await Tool("execute", new { code = "1 + 1" });
             var execFail = await Tool("execute", new { code = "throw" });
             check("remote execute: the plug's language runs it; a failure comes back as one, as on the C# engines",
@@ -286,11 +295,50 @@ namespace AkerMcp.Loopback
                     && outside != null && outside.StartsWith("refused") && none == null
                     && !System.IO.Directory.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project)!, "elsewhere")),
                     $"{written} | {outside} | {none}");
+
+                // The project itself as the assets folder; and a folder inside the project that is a link to one outside
+                // it, which the check on the path's text alone let through.
+                string? atRoot;
+                try { atRoot = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "." }, "root", "png", bytes); }
+                catch (InvalidOperationException ex) { atRoot = "refused: " + ex.Message; }
+                var elsewhere = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-remote-elsewhere-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+                System.IO.Directory.CreateDirectory(elsewhere);
+                var link = System.IO.Path.Combine(project, "linked");
+                bool linked = MakeDirectoryLink(link, elsewhere);
+                string throughLink;
+                try { throughLink = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "linked/aker" }, "coin", "png", bytes) ?? "null"; }
+                catch (InvalidOperationException ex) { throughLink = "refused: " + ex.Message; }
+                bool leaked = System.IO.Directory.EnumerateFiles(elsewhere, "*", System.IO.SearchOption.AllDirectories).Any();
+                try { System.IO.Directory.Delete(link); } catch { }
+                try { System.IO.Directory.Delete(elsewhere, true); } catch { }
+                check("remote assets: the project itself is inside it; a link inside the project to a folder outside is refused",
+                    atRoot == "root.png" && linked && throughLink.StartsWith("refused") && !leaked,
+                    $"{atRoot} | linked {linked} | {throughLink} | leaked {leaked}");
+
+                // A count a Python plug writes as 12.0 is 12, not the loss of the whole answer.
+                using var play = System.Text.Json.JsonDocument.Parse("{\"isPlaying\":true,\"frameCount\":12.0,\"fps\":59.5}");
+                var state = RemoteValues.Play(play.RootElement);
+                check("remote: a play state with its counts written as floats is read whole",
+                    state.IsPlaying && state.FrameCount == 12 && Math.Abs(state.Fps - 59.5) < 1e-9, $"{state.IsPlaying} {state.FrameCount} {state.Fps}");
             }
             finally
             {
                 try { System.IO.Directory.Delete(project, true); } catch { }
             }
+        }
+
+        /// <summary>A directory link: a symbolic link where the system allows one, else (Windows without the right) a junction.</summary>
+        private static bool MakeDirectoryLink(string link, string target)
+        {
+            try { System.IO.Directory.CreateSymbolicLink(link, target); return true; }
+            catch (Exception) when (OperatingSystem.IsWindows())
+            {
+                var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
+                p!.WaitForExit(10_000);
+                return System.IO.Directory.Exists(link);
+            }
+            catch (Exception) { return false; }
         }
 
         /// <summary>`aker-mcp three`: the script put in every document of the tab, and the browser's key names.</summary>
@@ -308,6 +356,12 @@ namespace AkerMcp.Loopback
             var keys = string.Join(", ", new[] { "Space", "Up", "w", "7", "F5", "Enter", "Nope" }.Select(Key));
             check("three: send_input's key names as the browser's key events want them",
                 keys == " |Space|32| , ArrowUp|ArrowUp|38|, w|KeyW|87|w, 7|Digit7|55|7, F5|F5|116|, Enter|Enter|13|\r, none", keys);
+        }
+
+        /// <summary>A failure the fake plug reports as a bare string in place of the error object.</summary>
+        private sealed class StringError : Exception
+        {
+            public StringError(string message) : base(message) { }
         }
 
         /// <summary>A failure the fake plug reports with a string code, as a hand-written plug might.</summary>
@@ -402,7 +456,9 @@ namespace AkerMcp.Loopback
                         {
                             await Send(ex is OddCodeError
                                 ? new { jsonrpc = "2.0", id, error = (object)new { code = "E_FAIL", message = ex.Message } }
-                                : new { jsonrpc = "2.0", id, error = (object)new { code = -32000, message = ex.Message } });
+                                : ex is StringError
+                                    ? new { jsonrpc = "2.0", id, error = (object)ex.Message }
+                                    : new { jsonrpc = "2.0", id, error = (object)new { code = -32000, message = ex.Message } });
                             continue;
                         }
                         await Send(new { jsonrpc = "2.0", id, result });
@@ -437,6 +493,7 @@ namespace AkerMcp.Loopback
                         return null;
                     case "node.call":
                         if (p.GetProperty("method").GetString() == "explode") throw new OddCodeError("exploded");
+                        if (p.GetProperty("method").GetString() == "fizzle") throw new StringError("fizzled");
                         if (p.GetProperty("method").GetString() != "jump") throw new InvalidOperationException("no such method");
                         var args = p.GetProperty("args");
                         return new { height = args[0].GetDouble(), options = args[1] };

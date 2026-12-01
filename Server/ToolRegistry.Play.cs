@@ -66,7 +66,13 @@ namespace AkerMcp.Server
         private Task<ToolResult> HandleSetPlayPause(JsonElement? args, CancellationToken ct)
             => _engine.ForwardToolCall(IpcConstants.Methods.SetPlayPause, args, ct);
 
+        // Frames come in real time: on a slow page 600 of them take longer than the default wait, which grows with them
+        // (a tenth of a second a frame, past the engine's own wait).
         private Task<ToolResult> HandlePlayStep(JsonElement? args, CancellationToken ct)
-            => _engine.ForwardToolCall(IpcConstants.Methods.PlayStep, args, ct);
+        {
+            int frames = args is JsonElement a && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("frames", out var f)
+                         && f.TryGetInt32(out var n) ? Math.Clamp(n, 1, 600) : 1;
+            return _engine.ForwardToolCall(IpcConstants.Methods.PlayStep, args, ct, timeoutMs: _engine.DefaultRequestTimeoutMs + frames * 100);
+        }
     }
 }

@@ -69,7 +69,8 @@ namespace AkerMcp.Server.Remote
         protected override ISoundImporter? CreateSoundImporter() => _hello.Has("sound") ? new RemoteSoundImporter(_session, _hello) : null;
 
         // In the lock file: the server sends this engine its probes as expressions to evaluate, never wrapped in C#.
-        protected override string? ExecuteLanguage => _hello.HasProbes ? _hello.Language : null;
+        // "none" for a plug with no probes: left out, the lock file read as C#, and engine_status said "csharp".
+        protected override string? ExecuteLanguage => _hello.HasProbes ? _hello.Language : "none";
 
         protected override void Log(string message) => Console.Error.WriteLine("[remote] " + message);
         protected override void LogError(string message) => Console.Error.WriteLine("[remote][error] " + message);
@@ -81,6 +82,13 @@ namespace AkerMcp.Server.Remote
         public static readonly TimeSpan Scene = TimeSpan.FromSeconds(10);
         public static readonly TimeSpan Capture = TimeSpan.FromSeconds(20);
         public static readonly TimeSpan Play = TimeSpan.FromSeconds(20);
+
+        /// <summary>execute and evaluate: the script's own limit and five seconds; a negative one is none (0), not a never.</summary>
+        public static TimeSpan Script(int timeoutMs) =>
+            TimeSpan.FromMilliseconds(Math.Clamp(timeoutMs, 0, 3_600_000)) + TimeSpan.FromSeconds(5);
+
+        /// <summary>play.step: twenty seconds and a tenth of a second a frame, past the plug's own 2 s + 0.1 s a frame.</summary>
+        public static TimeSpan Step(int frames) => Play + TimeSpan.FromMilliseconds(100.0 * Math.Clamp(frames, 1, 600));
     }
 
     /// <summary>A node's identity as the plug gives it: its path (the plug's own, passed back as is), name and type.</summary>
@@ -294,8 +302,8 @@ namespace AkerMcp.Server.Remote
             JsonElement r;
             try
             {
-                r = await _session.Call("evaluate", new { expressions, timeoutMs },
-                    TimeSpan.FromMilliseconds(timeoutMs) + TimeSpan.FromSeconds(5), ct).ConfigureAwait(false);
+                r = await _session.Call("evaluate", new { expressions, timeoutMs = Math.Max(0, timeoutMs) },
+                    RemoteTimeouts.Script(timeoutMs), ct).ConfigureAwait(false);
             }
             catch (RemoteException ex)
             {
@@ -329,7 +337,7 @@ namespace AkerMcp.Server.Remote
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {
-                var r = await _session.Call("execute", new { code, timeoutMs }, TimeSpan.FromMilliseconds(timeoutMs) + TimeSpan.FromSeconds(5), ct)
+                var r = await _session.Call("execute", new { code, timeoutMs = Math.Max(0, timeoutMs) }, RemoteTimeouts.Script(timeoutMs), ct)
                     .ConfigureAwait(false);
                 return new CodeExecutionResult
                 {
@@ -382,10 +390,10 @@ namespace AkerMcp.Server.Remote
             _releaseInput = releaseInput;
         }
 
-        private PlayState Call(string method, object? p)
+        private PlayState Call(string method, object? p, TimeSpan? timeout = null)
         {
-            var r = _session.CallSync(method, p, RemoteTimeouts.Play);
-            return r.ValueKind == JsonValueKind.Object ? JsonSerializer.Deserialize<PlayState>(r.GetRawText(), Json) ?? new PlayState() : new PlayState();
+            var r = _session.CallSync(method, p, timeout ?? RemoteTimeouts.Play);
+            return RemoteValues.Play(r);
         }
 
         public PlayState GetState() => Call("play.state", null);
@@ -398,7 +406,8 @@ namespace AkerMcp.Server.Remote
             return Call("play.exit", null);
         }
         public PlayState SetPaused(bool paused) => Call("play.pause", new { paused });
-        public PlayState Step(int frames) => Call("play.step", new { frames });
+        // Frames come in real time, slowly on a slow page: the wait grows with them, past the plug's own.
+        public PlayState Step(int frames) => Call("play.step", new { frames }, RemoteTimeouts.Step(frames));
     }
 
     internal sealed class RemoteInputSimulator : IInputSimulator
@@ -414,8 +423,51 @@ namespace AkerMcp.Server.Remote
         public InputResult SendInput(IReadOnlyList<InputEvent> events)
         {
             var r = _session.CallSync("input.send", JsonSerializer.SerializeToElement(new { events }, Json), RemoteTimeouts.Play);
-            return r.ValueKind == JsonValueKind.Object ? JsonSerializer.Deserialize<InputResult>(r.GetRawText(), Json) ?? new InputResult() : new InputResult();
+            return RemoteValues.Input(r);
         }
+    }
+
+    /// <summary>
+    /// A plug's play state and input result, read field by field: Python's json writes 12.0 for a count kept as a
+    /// float, which JsonSerializer refuses for a long, and the whole answer was lost to one number's form.
+    /// </summary>
+    internal static class RemoteValues
+    {
+        public static PlayState Play(JsonElement r) => r.ValueKind != JsonValueKind.Object ? new PlayState() : new PlayState
+        {
+            Supported = Bool(r, "supported", true),
+            IsPlaying = Bool(r, "isPlaying", false),
+            IsPaused = Bool(r, "isPaused", false),
+            Time = Number(r, "time"),
+            Duration = Number(r, "duration"),
+            FrameCount = (long)Number(r, "frameCount"),
+            Fps = Number(r, "fps"),
+        };
+
+        public static InputResult Input(JsonElement r) => r.ValueKind != JsonValueKind.Object ? new InputResult() : new InputResult
+        {
+            Supported = Bool(r, "supported", true),
+            Success = Bool(r, "success", false),
+            Dispatched = (int)Number(r, "dispatched"),
+            Error = Text(r, "error"),
+            Note = Text(r, "note"),
+        };
+
+        private static JsonElement? Find(JsonElement r, string name)
+        {
+            foreach (var p in r.EnumerateObject())
+                if (string.Equals(p.Name, name, StringComparison.OrdinalIgnoreCase)) return p.Value;
+            return null;
+        }
+
+        private static bool Bool(JsonElement r, string name, bool fallback) =>
+            Find(r, name) is { } v && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False) ? v.GetBoolean() : fallback;
+
+        private static double Number(JsonElement r, string name) =>
+            Find(r, name) is { ValueKind: JsonValueKind.Number } v && v.TryGetDouble(out var d) && double.IsFinite(d) ? d : 0;
+
+        private static string? Text(JsonElement r, string name) =>
+            Find(r, name) is { ValueKind: JsonValueKind.String } v ? v.GetString() : null;
     }
 
     /// <summary>
@@ -508,14 +560,23 @@ namespace AkerMcp.Server.Remote
             var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
             // Case matters where the file system says it does: on Linux ../Proj is another folder than ../proj.
             var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-            if (!folder.StartsWith(rootWithSeparator, comparison))
+            // The project itself ("." or "") is inside it too.
+            if (!folder.StartsWith(rootWithSeparator, comparison) && !string.Equals(folder.TrimEnd(Path.DirectorySeparatorChar), root.TrimEnd(Path.DirectorySeparatorChar), comparison))
                 throw new InvalidOperationException($"The plug's assets folder '{hello.Assets}' is outside its project; nothing written.");
+            // The check above is on the text of the path: a link or a junction inside the project (public pointing at
+            // the Desktop) would carry the write elsewhere. No step of the way may be one.
+            for (var step = new DirectoryInfo(folder); step != null && step.FullName.Length > rootWithSeparator.Length - 1; step = step.Parent)
+                if (step.Exists && step.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                    throw new InvalidOperationException($"'{Path.GetRelativePath(root, step.FullName)}' in the project is a link; nothing written through it.");
             var safe = Regex.Replace(name ?? "", "[^A-Za-z0-9._-]", "_").Trim('.', '_');
             if (safe.Length == 0) safe = "asset";
+            if (safe.Length > 100) safe = safe.Substring(0, 100);
             // Names Windows keeps for devices, with any extension: CON.png is the console, not a file.
             if (Regex.IsMatch(safe, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)", RegexOptions.IgnoreCase)) safe = "_" + safe;
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, safe + "." + extension);
+            if (File.Exists(file) && new FileInfo(file).Attributes.HasFlag(FileAttributes.ReparsePoint))
+                throw new InvalidOperationException($"'{Path.GetRelativePath(root, file)}' is a link; nothing written through it.");
             File.WriteAllBytes(file, bytes);
             return Path.GetRelativePath(root, file).Replace('\\', '/');
         }

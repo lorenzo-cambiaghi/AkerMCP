@@ -1414,7 +1414,7 @@ namespace AkerMcp.Client
             if (!_config.EnableExecuteTool)
                 throw new RequestFailure("Code execution is disabled by the editor plugin configuration.", "FORBIDDEN");
             if (!(_codeExecutor is IExpressionEvaluator evaluator))
-                throw new RequestFailure("This engine evaluates no expressions of its own: its probes are C#, run through execute.",
+                throw new RequestFailure("This engine evaluates no expressions: it runs no code and declared no probes. Read it with get_property.",
                     IpcConstants.ErrorCodes.NotSupported);
 
             var args = ParseArgs(request);

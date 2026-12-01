@@ -15,8 +15,9 @@ The plug is the only part written per engine, in the engine's own language. This
 
 > **Status.** The bridge and this protocol are tested end to end by the loopback suite, with a plug written
 > in C# that speaks the protocol as a JavaScript one would. The first plug for a real engine is three.js
-> ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome.
-> All of it has only run on Windows.
+> ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome; the
+> second is C++ ([`plugs/cpp`](../plugs/cpp/README.md)), run end to end with a small engine of its own. All of it has
+> only run on Windows.
 
 ## Running it
 
@@ -52,10 +53,13 @@ The bridge checks, in this order, before the WebSocket is opened:
 4. **One plug at a time.** A second connection while one is open gets 409.
 
 Anyone holding the token can do whatever `execute` can do in the engine: treat it as a password for the session.
+The token keeps the WebSocket, the plug's way in. Once a plug is connected, its engine is on a pipe for the AI's
+server like Unity's, Godot's and Stride's, and that pipe takes the requests of any program this user runs, as theirs
+do: the token protects from web pages and from other users' programs, not from your own.
 
 ## The protocol
 
-JSON-RPC 2.0, one message per WebSocket text frame. The plug calls the bridge once, with `hello`, and may send
+JSON-RPC 2.0, one message per WebSocket text message (its frames may be fragmented, and are put back together). The plug calls the bridge once, with `hello`, and may send
 `log` notifications; after that it is the bridge that calls and the plug that answers. A request the plug
 cannot serve is answered with a JSON-RPC error (`{"code": -32000, "message": "..."}`): the message reaches the
 AI as the tool's error, so it should say what went wrong in words.
@@ -86,10 +90,10 @@ The plug's first message, a request:
 | Field | |
 |---|---|
 | `protocol` | `1`. Any other number is refused. |
-| `engine`, `version` | What `engine_status` shows; `engine` is also what a server can be pinned to (`AKER_MCP_ENGINE`). It names a file and a pipe, so it is letters, digits, spaces and `. _ + -`, 64 at most. |
+| `engine`, `version` | What `engine_status` shows; `engine` is also what a server can be pinned to (`AKER_MCP_ENGINE`). It names a file and a pipe, so it is letters, digits, spaces and `. _ + -`, starting with a letter or a digit, 64 at most. |
 | `language` | The language `execute` and `evaluate` take: `javascript`, `python`, `lua`, or `path` for an engine with no scripting language (a probe is then `/Player:position.y`). Required when `capabilities` has `execute` or `evaluate`. |
-| `capabilities` | What the plug serves beyond the scene, from the list below. A tool whose capability is missing answers that the engine does not support it. |
-| `project` | The project folder, if there is one: `get_project_info` and `engine_status` show it, and `write_script` writes inside it. |
+| `capabilities` | What the plug serves beyond the scene, from the list below. A tool whose capability is missing answers that the engine does not support it. With neither `execute` nor `evaluate`, `engine_status` shows `executeLanguage` as `none`. |
+| `project` | The project folder, if there is one: the `project://info` resource and `engine_status` show it, and `write_script` writes inside it. |
 | `assets` | A folder inside `project` (`public/aker`) where the bridge writes the files of `create_sprite` and `create_sound` before handing them over: a plug that cannot write files (a page) still gets them on disk. It may not climb out of the project. |
 | `window` | A substring of the engine window's title. When the plug does not inject input itself, the server focuses this window and types at OS level; without it, input is refused, never sent to some other window. |
 | `pid` | The engine's process id, if it knows it (Blender does, a page does not); `0` otherwise. When the plug does not capture, the server captures this process's main window, or with no `pid` the `window` by its title; with neither, `take_screenshot` is refused. |
@@ -170,6 +174,8 @@ C# itself; for a plug it never does, since a JavaScript engine could not parse t
 | `play.pause` | `{paused}` | the state after |
 | `play.step` | `{frames}` | the state after |
 | `input.send` | `{events: [{type, key, button, action, pressed, x, y, holdMs}, ...]}` | `{success, dispatched, error}` |
+| `editor.selection.get` | | the selected node's path, a string, or `null` |
+| `editor.selection.set` | `{path}` | anything; an error if it cannot be selected |
 
 After `play.enter` the server polls `play.state` until it says `isPlaying: true`, for up to 8 s; a game that
 never says so did not start, and a `playtest` on it fails. Key names are canonical (`Space`, `Enter`, `Up`, `W`). A plug
@@ -201,7 +207,7 @@ render loop, Blender's main thread) queues the call there and answers when it ha
 For a three.js app nothing needs installing in it:
 
 ```
-aker-mcp three http://localhost:5173 [--project <dir>] [--browser chrome|edge|<path>] [--headless] [--size WxH]
+aker-mcp three http://localhost:5173 [--project <dir>] [--browser chrome|edge|chromium|<path>] [--headless] [--size WxH] [--port <n>]
 ```
 
 It runs the bridge, opens the page in a Chrome or Edge of its own (a fresh temporary profile) and, through the
@@ -211,7 +217,8 @@ screenshots (`Page.captureScreenshot`, HTML included) and sends the input (the b
 events, mouse coordinates in the page's CSS pixels). Ctrl+C or closing the browser stops it and deletes the profile;
 on Windows a bridge killed outright takes its browser with it. Files go to the `--project` folder whatever the page
 says. While the browser runs, its DevTools port is open on 127.0.0.1 to the programs of this machine (not to web
-pages), as for any Chrome started with remote debugging.
+pages), as for any Chrome started with remote debugging. The page's Content-Security-Policy is left as it is: a page
+that forbids `'unsafe-eval'` gets an `execute` that says so.
 
 The same plug works from the app's own code with `attach()`, against `aker-mcp remote`. What the AI sees, and how
 play and pause map onto a page's frame loop, is in [plugs/three](../plugs/three/README.md).

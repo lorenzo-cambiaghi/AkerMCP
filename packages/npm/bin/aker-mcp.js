@@ -25,7 +25,9 @@ import { fileURLToPath } from "node:url";
 const REPO = "lorenzo-cambiaghi/AkerMCP";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
-const CLI_COMMANDS = new Set(["setup", "doctor", "cleanup", "update", "--version", "-v", "version", "--help", "-h", "help"]);
+// Run by a person, not by an AI client: they wait for the server of this launcher's version, never start an older one
+// (an older server does not know `remote` or `three`, and would end at once on an unknown command).
+const CLI_COMMANDS = new Set(["setup", "doctor", "cleanup", "update", "remote", "three", "--version", "-v", "version", "--help", "-h", "help"]);
 
 function log(msg) {
   process.stderr.write(`[aker-mcp] ${msg}\n`);

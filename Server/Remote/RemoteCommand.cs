@@ -15,30 +15,42 @@ namespace AkerMcp.Server.Remote
         public static async Task<int> Run(string[] args)
         {
             int port = 0;
-            string? token = Environment.GetEnvironmentVariable("AKER_MCP_REMOTE_TOKEN") is { Length: > 0 } fromEnv ? fromEnv : null;
-            if (token != null && token.Length < 16)
-            {
-                // The same floor as --token: a short secret is one a local page could guess.
-                Console.Error.WriteLine("aker-mcp remote: AKER_MCP_REMOTE_TOKEN needs 16 characters or more.");
-                return 2;
-            }
+            string? token = null;
             var origins = new List<string>();
             for (int i = 0; i < args.Length; i++)
             {
-                string? Value() => i + 1 < args.Length ? args[++i] : null;
-                switch (args[i])
+                var option = args[i];
+                if (option is "--help" or "-h")
                 {
-                    case "--port" when int.TryParse(Value(), out var p) && p >= 0 && p <= 65535: port = p; break;
-                    case "--allow-origin" when Value() is { Length: > 0 } o: origins.Add(o); break;
-                    case "--token" when Value() is { Length: >= 16 } t: token = t; break;
-                    case "--help" or "-h":
-                        PrintHelp();
-                        return 0;
+                    PrintHelp();
+                    return 0;
+                }
+                string? value = i + 1 < args.Length ? args[++i] : null;
+                switch (option)
+                {
+                    case "--port" when int.TryParse(value, out var p) && p >= 0 && p <= 65535: port = p; break;
+                    case "--allow-origin" when value is { Length: > 0 }: origins.Add(value); break;
+                    case "--token" when value is { Length: >= 16 }: token = value; break;
                     default:
-                        Console.Error.WriteLine($"aker-mcp remote: unknown or incomplete option '{args[i]}' (a --token needs 16 characters or more).");
+                        // The option, never its value: a value that was a token would be printed on the console.
+                        Console.Error.WriteLine(option == "--token"
+                            ? "aker-mcp remote: a --token needs 16 characters or more."
+                            : value == null && option.StartsWith("--", StringComparison.Ordinal)
+                                ? $"aker-mcp remote: {option} needs a value."
+                                : $"aker-mcp remote: '{option}' is not an option this command takes, or its value is not one it can use.");
                         PrintHelp();
                         return 2;
                 }
+            }
+            if (token == null && Environment.GetEnvironmentVariable("AKER_MCP_REMOTE_TOKEN") is { Length: > 0 } fromEnv)
+            {
+                if (fromEnv.Length < 16)
+                {
+                    // The same floor as --token: a short secret is one a local page could guess.
+                    Console.Error.WriteLine("aker-mcp remote: AKER_MCP_REMOTE_TOKEN needs 16 characters or more.");
+                    return 2;
+                }
+                token = fromEnv;
             }
             token ??= RemoteListener.NewToken();
 
@@ -55,15 +67,23 @@ namespace AkerMcp.Server.Remote
                 Console.WriteLine($"AkerMCP remote bridge {ServerVersion.Product}, waiting for a plug on 127.0.0.1:{listener.Port}.");
                 Console.WriteLine("Connect the plug to:");
                 Console.WriteLine($"  ws://127.0.0.1:{listener.Port}/?token={token}");
-                Console.WriteLine("The token is this session's: anyone who has it can drive the engine through the AI's tools. Ctrl+C stops.");
+                Console.WriteLine("The token keeps the WebSocket: a page or a program without it cannot connect a plug. Once a plug is");
+                Console.WriteLine("connected, its engine is on a pipe for the AI's server like any editor's, open to the programs this user runs.");
+                Console.WriteLine("Ctrl+C stops.");
 
+                var serving = new List<Task>();
                 listener.OnRefused += why => Console.Error.WriteLine($"[remote] refused a connection: {why}");
-                listener.OnSession += session => _ = Task.Run(() => Serve(session));
+                listener.OnSession += session => { lock (serving) serving.Add(Task.Run(() => Serve(session))); };
 
                 var stop = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
                 Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.TrySetResult(true); };
                 var run = listener.RunAsync();
                 await Task.WhenAny(stop.Task, run).ConfigureAwait(false);
+                listener.Dispose();
+                // The engines stop and take their lock files with them before the process ends.
+                Task[] engines;
+                lock (serving) engines = serving.ToArray();
+                await Task.WhenAny(Task.WhenAll(engines), Task.Delay(5000)).ConfigureAwait(false);
             }
             return 0;
         }
@@ -132,7 +152,7 @@ namespace AkerMcp.Server.Remote
         {
             Console.WriteLine("Usage: aker-mcp remote [--port <n>] [--allow-origin <origin>]... [--token <secret>]");
             Console.WriteLine();
-            Console.WriteLine("Bridges an engine that is not a C# editor (a JavaScript, Python or Lua plug) to AkerMCP.");
+            Console.WriteLine("Bridges an engine that is not a C# editor (a JavaScript, Python, Lua or C++ plug) to AkerMCP.");
             Console.WriteLine("  --port <n>              Port on 127.0.0.1 (default: any free one, printed at start).");
             Console.WriteLine("  --allow-origin <o>      A web origin allowed besides local pages, e.g. https://my.dev.box:5173.");
             Console.WriteLine("  --token <secret>        The session's token (default: a new random one; or AKER_MCP_REMOTE_TOKEN).");

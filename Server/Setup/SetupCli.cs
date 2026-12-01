@@ -66,7 +66,7 @@ namespace AkerMcp.Server.Setup
             Console.WriteLine("  aker-mcp setup [options]                    Connect the AI clients on this machine, no JSON editing");
             Console.WriteLine("  aker-mcp doctor                             Check client configs, running editors and versions");
             Console.WriteLine("  aker-mcp cleanup [--dry-run] [--keep <v>]   Delete installed server versions no client config uses");
-            Console.WriteLine("  aker-mcp remote [--port <n>]                Bridge a JavaScript/Python/Lua engine plug (docs/remote.md)");
+            Console.WriteLine("  aker-mcp remote [--port <n>]                Bridge an engine plug: JavaScript, Python, Lua, C++ (docs/remote.md)");
             Console.WriteLine("  aker-mcp three <url> [--project <dir>]      Open a three.js app with the plug injected, nothing to install");
             Console.WriteLine("  aker-mcp --version");
             Console.WriteLine();

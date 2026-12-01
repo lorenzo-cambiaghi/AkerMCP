@@ -48,7 +48,8 @@ namespace AkerMcp.Server.Remote
         {
             if (string.IsNullOrEmpty(token)) throw new ArgumentException("A remote session needs a token.", nameof(token));
             _token = Encoding.UTF8.GetBytes(token);
-            _allowedOrigins = new HashSet<string>(allowedOrigins ?? Array.Empty<string>(), StringComparer.OrdinalIgnoreCase);
+            // As a browser sends them: no trailing slash ("https://host:5173/" given on the command line is that origin).
+            _allowedOrigins = new HashSet<string>((allowedOrigins ?? Array.Empty<string>()).Select(o => o.TrimEnd('/')), StringComparer.OrdinalIgnoreCase);
             _listener = new TcpListener(IPAddress.Loopback, port);
             _listener.Start();
         }
@@ -105,7 +106,8 @@ namespace AkerMcp.Server.Remote
             var refusal = request == null ? (400, "Bad Request", "not a WebSocket upgrade request") : Check(request);
             if (refusal is { } r)
             {
-                OnRefused?.Invoke(r.why);
+                // The why quotes what the caller sent (its Origin): no control character of it reaches the console.
+                OnRefused?.Invoke(new string(r.why.Select(ch => char.IsControl(ch) ? '?' : ch).ToArray()));
                 await Respond(stream, $"HTTP/1.1 {r.status} {r.reason}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{r.why}\r\n").ConfigureAwait(false);
                 client.Dispose();
                 return;
@@ -126,7 +128,12 @@ namespace AkerMcp.Server.Remote
                     KeepAliveInterval = TimeSpan.FromSeconds(20),
                 });
                 session = new RemoteSession(socket);
-                lock (_stop) _current = session;
+                lock (_stop)
+                {
+                    // Disposed while this one was upgrading: nobody would ever close it, and its engine would stay.
+                    if (_stop.IsCancellationRequested) return;
+                    _current = session;
+                }
                 OnSession?.Invoke(session);
                 await session.RunAsync().ConfigureAwait(false);
             }
@@ -246,7 +253,9 @@ namespace AkerMcp.Server.Remote
         {
             _stop.Cancel();
             try { _listener.Stop(); } catch { }
-            lock (_stop) _current?.Close();
+            RemoteSession? current;
+            lock (_stop) current = _current;
+            current?.Close(); // outside the lock: a Close may wait a second for the plug
         }
     }
 }

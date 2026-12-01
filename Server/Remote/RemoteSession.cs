@@ -113,6 +113,11 @@ namespace AkerMcp.Server.Remote
                     }
                 }
             }
+            catch (InvalidDataException ex)
+            {
+                // Past the size a message may have: said on the bridge's console, not only by the session ending.
+                OnProtocolError?.Invoke($"the plug's connection ends: {ex.Message}");
+            }
             catch (Exception) when (_closed.IsCancellationRequested || _socket.State != WebSocketState.Open)
             {
                 // Torn down: what was waiting is failed below.
@@ -133,7 +138,8 @@ namespace AkerMcp.Server.Remote
             try
             {
                 try { await Send(new { jsonrpc = "2.0", id, method, @params = parameters ?? new { } }).ConfigureAwait(false); }
-                catch (Exception ex) when (ex is OperationCanceledException || ex is ObjectDisposedException || ex is WebSocketException)
+                catch (Exception ex) when (ex is OperationCanceledException || ex is ObjectDisposedException || ex is WebSocketException
+                                           || ex is InvalidOperationException)
                 {
                     throw new RemoteException(-32000, $"The remote engine disconnected before {method} could be sent.");
                 }
@@ -166,7 +172,8 @@ namespace AkerMcp.Server.Remote
         private async Task Dispatch(string text)
         {
             JsonElement message;
-            try { message = JsonDocument.Parse(text).RootElement.Clone(); }
+            // Disposed: a JsonDocument rents its buffer from a shared pool, and a capture is megabytes of it.
+            try { using var document = JsonDocument.Parse(text); message = document.RootElement.Clone(); }
             catch (JsonException)
             {
                 await Send(new { jsonrpc = "2.0", id = (object?)null, error = new { code = -32700, message = "Parse error" } }).ConfigureAwait(false);
@@ -182,10 +189,14 @@ namespace AkerMcp.Server.Remote
                 // A response to one of ours.
                 if (idElement.ValueKind == JsonValueKind.Number && idElement.TryGetInt64(out var id) && _pending.TryGetValue(id, out var waiting))
                 {
-                    if (message.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object)
+                    // Any error the plug sent is one: a string where an object belongs used to pass for a null result.
+                    if (message.TryGetProperty("error", out var error) && error.ValueKind != JsonValueKind.Null)
                     {
-                        var code = error.TryGetProperty("code", out var c) && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var ci) ? ci : -32603;
-                        var msg = error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "error";
+                        var code = error.ValueKind == JsonValueKind.Object && error.TryGetProperty("code", out var c)
+                                   && c.ValueKind == JsonValueKind.Number && c.TryGetInt32(out var ci) ? ci : -32603;
+                        var msg = error.ValueKind == JsonValueKind.Object
+                            ? error.TryGetProperty("message", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : error.GetRawText()
+                            : error.ValueKind == JsonValueKind.String ? error.GetString()! : error.GetRawText();
                         waiting.TrySetException(new RemoteException(code, msg));
                     }
                     else
@@ -281,13 +292,21 @@ namespace AkerMcp.Server.Remote
         {
             // The Close frame first: cancelling first aborted the socket under the pending receive, and the plug saw
             // its connection drop (1006) instead of closed.
+            // Under the send gate: a WebSocket takes one send at a time, and a Close frame is one; sent beside a message
+            // still going out, it threw from inside that message's send.
+            bool gated = false;
             try
             {
                 if (!_closed.IsCancellationRequested
-                    && (_socket.State == WebSocketState.Open || _socket.State == WebSocketState.CloseReceived))
+                    && (_socket.State == WebSocketState.Open || _socket.State == WebSocketState.CloseReceived)
+                    && (gated = _sendGate.Wait(1000)))
                     _socket.CloseOutputAsync(WebSocketCloseStatus.NormalClosure, "bye", CancellationToken.None).Wait(1000);
             }
             catch { /* already gone */ }
+            finally
+            {
+                if (gated) try { _sendGate.Release(); } catch (ObjectDisposedException) { }
+            }
             if (!_closed.IsCancellationRequested)
             {
                 try { _closed.Cancel(); } catch (ObjectDisposedException) { }
