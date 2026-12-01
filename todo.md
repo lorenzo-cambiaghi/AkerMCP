@@ -181,9 +181,26 @@ Not built:
   game thread, and which captured frame first shows it is unmeasured. Both answer NOT_SUPPORTED.
   (Built from the same plan: `search_assets`, `set_properties`, Pause AI / Read-only with the activity log
   on Unity; see the sections above for what has run where.)
-- **ImageSharp stays on 3.1.12.** 3.2.0 fixes six advisories but adds a build-time Six Labors
-  licence-key check, which is a licensing decision. Decoding is restricted to PNG and JPEG, so the
-  TIFF ones are unreachable; the ICC one needs `IccProfile.Entries`, which nothing reads.
+- **ImageSharp, evaluated again (December 2026).** `dotnet list package --vulnerable` reports six advisories on
+  3.1.12 (GHSA-v76p-62qx-wwq2, -j3p4-wp97-rph4, -j9gm-c75j-xc9q, -jjfr-hcj7-qf5w high; -gwg2-r3hj-4w44,
+  -wmxv-xphr-5c9g moderate). What the server does with it: decode PNG/JPEG captures, resize, encode JPEG
+  (`ImageProcessor`), and rasterize sprite specs with ImageSharp.Drawing — paths, gradients, strokes,
+  opacity (`SpriteRasterizer`). The options, none free:
+  - **3.2.x**: the advisories go, and a build-time licence-key check comes: its MSBuild task runs
+    before compiling, and a Release build without a key fails. The Six Labors Split License already
+    covers 3.1.12 and is free for projects under an open-source or source-available licence; what is
+    new is the key every build, CI included, would have to carry.
+  - **SkiaSharp** (MIT): drawing and codecs in one, but native libSkiaSharp per RID (win-x64, osx-x64,
+    linux-x64, several MB each) inside the single-file server, extracted at start.
+  - **StbImageSharp + StbImageWriteSharp** (public domain) for the codecs, plus a rasterizer of our own:
+    anti-aliased scanline fill, stroking, linear gradients, the SVG path subset, and a resampler for
+    the screenshot resize. Pure managed and small, but a few hundred lines that ImageSharp.Drawing
+    covers today, and the sprite tests would have to prove the pictures unchanged.
+  Exposure meanwhile: the server decodes only the PNG and JPEG screenshots it captured itself, encodes
+  JPEG, and rasterizes sprite specs without decoding anything. The TIFF advisories (decoder and
+  encoder) are unreachable, the HistogramEqualization one (GHSA-j3p4) has no caller, and the ICC one
+  needs `IccProfile.Entries`, which nothing reads.
+  The choice is the project's, not the code's: kept on 3.1.12 until it is made.
 - **An `osx-arm64` server build.** A cross-published arm64 apphost is unsigned and macOS kills it;
   it needs a check on the Mac (`codesign -v`) before it is worth shipping.
 - **Splitting `ToolRegistry`** (about 2,500 lines) into modules: worth doing, but as its own change,
