@@ -25,7 +25,7 @@ import { fileURLToPath } from "node:url";
 const REPO = "lorenzo-cambiaghi/AkerMCP";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, "..", "package.json"), "utf8"));
-const CLI_COMMANDS = new Set(["setup", "doctor", "update", "--version", "-v", "version", "--help", "-h", "help"]);
+const CLI_COMMANDS = new Set(["setup", "doctor", "cleanup", "update", "--version", "-v", "version", "--help", "-h", "help"]);
 
 function log(msg) {
   process.stderr.write(`[aker-mcp] ${msg}\n`);

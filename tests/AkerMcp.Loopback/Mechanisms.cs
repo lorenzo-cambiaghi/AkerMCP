@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Linq;
 using System.Text.Json;
 using System.Threading.Tasks;
 using AkerMcp.Server;
@@ -218,6 +219,7 @@ namespace AkerMcp.Loopback
                 ServerInstallLayout(check, tmpDir);
                 ConnectionKinds(check, tmpDir);
                 TomlPatching(check, tmpDir);
+                Cleanup(check, tmpDir);
             }
             finally
             {
@@ -252,6 +254,90 @@ namespace AkerMcp.Loopback
                 placed == again && File.Exists(placed) && File.ReadAllText(placed) == "binary"
                 && Path.GetFileName(Path.GetDirectoryName(placed)) == "win-x64" && leftovers.Length == 0,
                 $"{placed} | {leftovers.Length} staging");
+        }
+
+        // ---- aker-mcp cleanup: what no config names goes, everything a config names stays ----
+        private static void Cleanup(Action<string, bool, string?> check, string tmpDir)
+        {
+            var root = Path.Combine(tmpDir, "cleanup", "AkerMcp", "server");
+            foreach (var v in new[] { "1.2.0", "1.3.0", "1.5.0", "1.6.0", "1.7.0", "1.8.0", "1.9.0", "1.10.0" })
+            {
+                var exe = ServerInstall.ExecutablePath(v, root, ServerInstall.RuntimeId ?? "win-x64");
+                Directory.CreateDirectory(Path.GetDirectoryName(exe)!);
+                File.WriteAllText(exe, new string('x', 1000));
+                // A file beside it that sorts first, as a native library of a self-contained build would: deleting the
+                // folder in place removes it before failing on the running exe.
+                File.WriteAllText(Path.Combine(Path.GetDirectoryName(exe)!, "a-native.dll"), "");
+            }
+            Directory.CreateDirectory(Path.Combine(root, "v1.12.0")); // an install that stopped halfway: no server in it
+            Directory.CreateDirectory(Path.Combine(root, "notes"));   // not a version folder: never touched
+
+            // A per-project entry in JSON with its backslashes escaped, a TOML path written with an environment variable, an
+            // npx entry pinned to a version, and a config that does not exist.
+            var dir = Path.Combine(tmpDir, "cleanup");
+            var json = Path.Combine(dir, "claude.json");
+            var jsonPath = ServerInstall.ExecutablePath("1.6.0", root, "win-x64").Replace(@"\", @"\\");
+            File.WriteAllText(json, "{\"projects\":{\"C:/game\":{\"mcpServers\":{\"aker\":{\"command\":\"" + jsonPath + "\"}}}}}");
+            var toml = Path.Combine(dir, "config.toml");
+            File.WriteAllText(toml, "[mcp_servers.game-engine]\ncommand = '%LOCALAPPDATA%/AkerMcp/server/v1.7.0/win-x64/AkerMcp.Server.exe'\n");
+            var pinned = Path.Combine(dir, "cursor.json");
+            File.WriteAllText(pinned, "{\"mcpServers\":{\"game-engine\":{\"command\":\"npx\",\"args\":[\"-y\",\"aker-mcp@1.3.0\"]}}}");
+            var late = Path.Combine(dir, "late.json");
+            var configs = new[] { json, toml, pinned, late, Path.Combine(dir, "missing.json") };
+            var later = DateTime.UtcNow.AddHours(2); // seen from two hours on, every folder made here is older than an hour
+
+            var plan = ServerCleanup.Plan(root, configs, keep: new[] { "1.9.0" }, runningVersion: "1.8.0", now: later);
+            string State(string v) => plan.Versions.First(p => p.Version == v).KeptBecause ?? "remove";
+            check("cleanup keeps what a config names (a JSON per-project path, a TOML path with a variable, aker-mcp@1.3.0), the running server, --keep and the newest complete one (1.10.0: not 1.9.0, not the empty 1.12.0)",
+                plan.Versions.Count == 9 && plan.UnreadableConfigs.Count == 0
+                && State("1.2.0") == "remove" && State("1.5.0") == "remove" && State("1.12.0") == "remove"
+                && State("1.3.0").Contains("named by") && State("1.6.0").Contains("named by") && State("1.7.0").Contains("named by")
+                && State("1.8.0").Contains("this server") && State("1.9.0") == "--keep" && State("1.10.0").Contains("newest")
+                && plan.Versions[0].Version == "1.2.0" && plan.Versions[0].Bytes == 1000 && !plan.Versions.Last().Complete,
+                string.Join(" | ", plan.Versions.Select(p => p.Version + ": " + (p.KeptBecause ?? "remove"))));
+
+            var fresh = ServerCleanup.Plan(root, configs, keep: Array.Empty<string>(), runningVersion: null);
+            check("a version installed less than an hour ago stays: its config may not be written yet",
+                fresh.Versions.All(p => p.KeptBecause != null), string.Join(" | ", fresh.Versions.Select(p => p.Version + ": " + p.KeptBecause)));
+
+            // A config that exists but cannot be read stops everything: what only it names would go.
+            using (new FileStream(json, FileMode.Open, FileAccess.Read, FileShare.None))
+            {
+                var blind = ServerCleanup.Plan(root, configs, keep: Array.Empty<string>(), runningVersion: null, now: later);
+                ServerCleanup.Execute(blind, root, configs);
+                check("a config that cannot be read stops the cleanup, and nothing is deleted",
+                    blind.UnreadableConfigs.SequenceEqual(new[] { json }) && blind.Versions.All(p => !p.Removed) && Directory.GetDirectories(root).Length == 10,
+                    string.Join(", ", blind.UnreadableConfigs));
+            }
+
+            // A config written between the plan and the deletion keeps what it names.
+            File.WriteAllText(late, "{\"command\":\"" + jsonPath.Replace("1.6.0", "1.2.0") + "\"}");
+
+            // Held open without delete sharing, as Windows holds a running executable: the folder cannot be moved.
+            FileStream? held = OperatingSystem.IsWindows()
+                ? new FileStream(ServerInstall.ExecutablePath("1.5.0", root, "win-x64"), FileMode.Open, FileAccess.Read, FileShare.Read)
+                : null;
+            try
+            {
+                ServerCleanup.Execute(plan, root, configs);
+            }
+            finally { held?.Dispose(); }
+            var left = Directory.GetDirectories(root).Select(Path.GetFileName).OrderBy(n => n).ToArray();
+            var expectedLeft = OperatingSystem.IsWindows()
+                ? new[] { "notes", "v1.10.0", "v1.2.0", "v1.3.0", "v1.5.0", "v1.6.0", "v1.7.0", "v1.8.0", "v1.9.0" }
+                : new[] { "notes", "v1.10.0", "v1.2.0", "v1.3.0", "v1.6.0", "v1.7.0", "v1.8.0", "v1.9.0" };
+            check("cleanup removes the versions nobody names (the empty 1.12.0 too), keeps one a config named since the plan (1.2.0), and leaves no trash folder",
+                left.SequenceEqual(expectedLeft) && plan.Versions.First(p => p.Version == "1.12.0").Removed
+                && plan.Versions.First(p => p.Version == "1.2.0").KeptBecause!.Contains("changed while cleanup ran"),
+                string.Join(", ", left));
+            if (OperatingSystem.IsWindows())
+                check("a version whose files are in use is reported and left whole, not half deleted",
+                    plan.Versions.First(p => p.Version == "1.5.0").Error != null && File.Exists(ServerInstall.ExecutablePath("1.5.0", root, "win-x64"))
+                    && File.Exists(Path.Combine(root, "v1.5.0", "win-x64", "a-native.dll")),
+                    plan.Versions.First(p => p.Version == "1.5.0").Error);
+            check("--keep takes 1.6.0 and v1.6.0, and refuses what is not a version",
+                ServerCleanup.NormalizeVersion("v1.6.0") == "1.6.0" && ServerCleanup.NormalizeVersion("1.6.0") == "1.6.0"
+                && ServerCleanup.NormalizeVersion("1.6") == null && ServerCleanup.NormalizeVersion("99999999999.0.0") == null, null);
         }
 
         // ---- Codex's config.toml: one table edited, every other byte left alone ----

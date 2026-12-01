@@ -28,7 +28,7 @@ If you see this, everything is working.
 
 **Start with `doctor`**
 
-`AkerMcp.Server doctor` (or `npx -y aker-mcp@latest doctor`) lists what every AI client's `game-engine` entry starts and whether it can, the editors running with the plugin, and what to do next. See [From a terminal](setup.md#from-a-terminal-setup-and-doctor).
+`AkerMcp.Server doctor` (or `npx -y aker-mcp@latest doctor`) lists what every AI client's `game-engine` entry starts and whether it can, the editors running with the plugin, and what to do next. See [From a terminal](setup.md#from-a-terminal-setup-doctor-and-cleanup).
 
 **Connect in Unity says it could not download the server**
 

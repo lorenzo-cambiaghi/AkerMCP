@@ -48,6 +48,12 @@ namespace AkerMcp.Server.Setup
                 return true;
             }
 
+            if (string.Equals(cmd, "cleanup", StringComparison.OrdinalIgnoreCase))
+            {
+                exitCode = RunCleanup(args.Skip(1).ToArray());
+                return true;
+            }
+
             return false;
         }
 
@@ -59,6 +65,7 @@ namespace AkerMcp.Server.Setup
             Console.WriteLine("  aker-mcp [--profile <core|standard|full>]   Run the MCP server on stdio (what an AI client starts)");
             Console.WriteLine("  aker-mcp setup [options]                    Connect the AI clients on this machine, no JSON editing");
             Console.WriteLine("  aker-mcp doctor                             Check client configs, running editors and versions");
+            Console.WriteLine("  aker-mcp cleanup [--dry-run] [--keep <v>]   Delete installed server versions no client config uses");
             Console.WriteLine("  aker-mcp --version");
             Console.WriteLine();
             Console.WriteLine("Setup options:");
@@ -217,6 +224,103 @@ namespace AkerMcp.Server.Setup
             }
             return false;
         }
+
+        /// <summary>
+        /// Deletes the installed server versions nothing uses (<see cref="ServerCleanup"/>): each release leaves about 70 MB
+        /// behind. Exit code 1 when something stopped it or a version that was to go stayed; 2 for a wrong option.
+        /// </summary>
+        private static int RunCleanup(string[] args)
+        {
+            bool dryRun = false;
+            var keep = new List<string>();
+            for (var i = 0; i < args.Length; i++)
+            {
+                if (args[i] is "--help" or "-h") { PrintCleanupHelp(); return 0; }
+                if (args[i] == "--dry-run") dryRun = true;
+                else if (TryValue(args, ref i, "--keep", out var k))
+                {
+                    if (k == null) return 2;
+                    var version = ServerCleanup.NormalizeVersion(k);
+                    if (version == null)
+                    {
+                        Console.Error.WriteLine($"--keep {k}: not a version (write it as 1.6.0 or v1.6.0).");
+                        return 2;
+                    }
+                    keep.Add(version);
+                }
+                else
+                {
+                    Console.Error.WriteLine($"Unknown cleanup option '{args[i]}'. Run 'aker-mcp cleanup --help' for usage.");
+                    return 2;
+                }
+            }
+
+            var root = ServerInstall.Root;
+            var configs = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var client in AiClientCatalog.All)
+            {
+                configs[client.ConfigPath] = client.DisplayName;
+                foreach (var other in client.OtherConfigPaths) configs[other] = client.DisplayName + " (older settings file)";
+            }
+
+            var plan = ServerCleanup.Plan(root, configs.Keys, keep, ServerVersion.Product,
+                file => configs.TryGetValue(file, out var name) ? name : file);
+            if (plan.Versions.Count == 0)
+            {
+                Console.WriteLine($"No AkerMCP server is installed in {root}.");
+                return 0;
+            }
+            var unknownKeep = keep.Where(v => plan.Versions.All(item => item.Version != v)).ToList();
+            if (unknownKeep.Count > 0)
+            {
+                Console.Error.WriteLine($"--keep {string.Join(", ", unknownKeep)}: not installed. Installed: {string.Join(", ", plan.Versions.Select(item => item.Version))}.");
+                return 2;
+            }
+
+            Console.WriteLine("Only the config files of the AI clients AkerMCP knows are read (setup --help lists them). A server");
+            Console.WriteLine("started from somewhere else, such as a project's .mcp.json, stays only with --keep <version>.");
+            Console.WriteLine();
+            if (!dryRun) ServerCleanup.Execute(plan, root, configs.Keys);
+            if (plan.UnreadableConfigs.Count > 0)
+            {
+                Console.Error.WriteLine("Nothing was deleted: these config files exist but could not be read, and a version only they name");
+                Console.Error.WriteLine("would go. Run cleanup again once nothing is writing them:");
+                foreach (var file in plan.UnreadableConfigs) Console.Error.WriteLine("  " + file);
+                return 1;
+            }
+
+            Console.WriteLine($"AkerMCP servers installed in {root}:");
+            foreach (var item in plan.Versions)
+            {
+                var state = item.KeptBecause != null ? "kept: " + item.KeptBecause
+                    : item.Error != null ? $"not removed: {item.Error}. If something you use starts it, keep it with --keep {item.Version}; otherwise close it and run cleanup again"
+                    : dryRun ? "would be removed"
+                    : item.Freed ? "removed"
+                    : "removed; some of its files are still in use and go at the next cleanup";
+                var label = item.Complete ? item.Version : item.Version + " (incomplete)";
+                Console.WriteLine($"  v{label,-9} {Megabytes(item.Bytes),7}  {state}");
+            }
+
+            var gone = plan.Versions.Where(item => item.KeptBecause == null && (dryRun || item.Removed)).ToList();
+            var freed = Megabytes(gone.Where(item => dryRun || item.Freed).Sum(item => item.Bytes));
+            Console.WriteLine(dryRun
+                ? $"Would remove {gone.Count} version(s), {freed}. Nothing was deleted (--dry-run)."
+                : $"Removed {gone.Count} version(s), {freed} freed.");
+            return plan.Versions.Any(item => item.Error != null) ? 1 : 0;
+        }
+
+        private static void PrintCleanupHelp()
+        {
+            Console.WriteLine("Usage: aker-mcp cleanup [--dry-run] [--keep <version>]...");
+            Console.WriteLine();
+            Console.WriteLine("Deletes the server versions installed in " + ServerInstall.Root + " that nothing uses.");
+            Console.WriteLine("A version stays when an AI client's config names it (a path into its folder, or aker-mcp@<version>),");
+            Console.WriteLine("when it is the newest one, the one running this command, or installed less than an hour ago.");
+            Console.WriteLine("  --dry-run          Show what would go; delete nothing.");
+            Console.WriteLine("  --keep <version>   Keep this version too (repeatable): one a config elsewhere starts.");
+        }
+
+        private static string Megabytes(long bytes) => $"{bytes / (1024.0 * 1024.0):0} MB";
 
         private static int RunDoctor(string[] args)
         {

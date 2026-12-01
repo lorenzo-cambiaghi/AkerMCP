@@ -140,9 +140,9 @@ The tool profile written by these buttons (`standard` by default, `core`, `full`
 
 Claude Code also keeps servers per project (its *local* scope, in `~/.claude.json` under `projects`). Inside such a project that entry wins over the one the window writes; the window shows them in the tooltip of the client's status.
 
-### From a terminal: `setup` and `doctor`
+### From a terminal: `setup`, `doctor` and `cleanup`
 
-The server has two commands for people, which print and exit without starting MCP:
+The server has commands for people, which print and exit without starting MCP:
 
 ```bash
 AkerMcp.Server setup          # from the unpacked release zip: installs itself, connects every AI client found
@@ -153,6 +153,8 @@ AkerMcp.Server doctor         # (or npx -y aker-mcp@latest doctor, aker-mcp doct
 ```
 
 `doctor` lists each AI client with what its entry starts (and whether it can: a file that is gone, `npx` missing from `PATH`), the editors running with the AkerMcp plugin and their protocol version, and the next thing to do. It exits with 1 when something needs fixing.
+
+`cleanup` deletes the server versions no client uses any more; `--dry-run` shows which first. See [Updating](#updating).
 
 `setup` writes what matches how it was started: the binary copied to the per-user folder, `npx -y aker-mcp@latest`, `aker-mcp`, or, from a build of this repository, `dotnet run --project <checkout>/Server`. On Windows the npx entry is `cmd /c npx -y aker-mcp@latest`: npx is a `.cmd` script there, and a client that starts its server without a shell (Claude Code, Claude Desktop) cannot start a bare `npx`. The same backup and the same rules as the Unity window apply, since both use one implementation (`Shared/Setup`).
 
@@ -288,4 +290,17 @@ claude mcp add game-engine -- dotnet run --project /absolute/path/to/AkerMCP/Ser
 - **Godot / Stride:** download the new `AkerMcp.Godot-addon.zip` (replace `addons/aker_mcp/`) or `AkerMcp.Stride-source.zip` (run `install-stride-wrapper.ps1` again), then `AkerMcp.Server setup` from the new server zip.
 - **npx entries** follow new releases by themselves (see above); **the global tool** with `dotnet tool update -g AkerMcp.Server`.
 
-Each server version keeps its own folder (about 70 MB) under the per-user folder; one that no client starts any more can be deleted.
+Each server version keeps its own folder (about 70 MB) under the per-user folder. `cleanup` deletes the ones nothing uses:
+
+```bash
+AkerMcp.Server cleanup --dry-run   # (or npx -y aker-mcp@latest cleanup, aker-mcp cleanup): what would go, deleting nothing
+AkerMcp.Server cleanup             # deletes them and says how much space came back
+```
+
+A version stays when any AI client's config names it, with a path into its folder or as `aker-mcp@1.6.0`. That includes Claude Code's per-project entries, an entry under another name than `game-engine`, and one written by hand. These stay too:
+
+- the newest version, because the npm launcher starts it while it downloads a release;
+- the server running the command;
+- a version installed less than an hour ago, whose config may still be being written.
+
+A config that exists but cannot be read stops the cleanup, and nothing is deleted. Files cleanup does not know, such as a project's `.mcp.json` or another tool's config, are not read: keep what they start with `--keep v1.6.0` (repeatable). On Windows a version some process is running right now cannot be moved, so it is reported and left whole. Through npx, the launcher first fetches the server of its own version (about 70 MB) if it is not installed yet.

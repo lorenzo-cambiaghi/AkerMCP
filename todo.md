@@ -127,6 +127,10 @@ the release, the zip unpacked by Unity's Mono, a config written and read back. W
       Only compiled and run headless so far.
 - [ ] **Update to v… in the window**: `AssetDatabase.ImportPackage` over the installed plugin, whose
       DLLs the editor has loaded. The first real test is the first release after v1.7.0.
+- [ ] **`cleanup` on macOS and Linux.** On Windows a real server running from a version folder was reported and
+      left whole, and a dry run against this machine's configs kept the version Claude Code's per-project entry
+      names. On macOS and Linux a running binary does not lock its folder: it is deleted and the process keeps
+      running, so only the configs protect a version there.
 - [ ] **Codex and Cline, started by the client.** The Codex table was written to a copy of a real
       `~/.codex/config.toml` and removed byte for byte; Cline's entry was only dry-run against a real
       `~/.cline/data/settings/cline_mcp_settings.json`. Neither client has started the server yet.
@@ -138,8 +142,6 @@ the release, the zip unpacked by Unity's Mono, a config written and read back. W
 
 Not built:
 
-- **Old server versions are never deleted** (about 70 MB each under the per-user folder). A cleanup
-  must skip every version some client config still names, which the npm launcher cannot see.
 - **Godot and Stride have no Connect button.** They use `AkerMcp.Server setup`; a Godot dock or a
   Game Studio menu would reuse `Shared/Setup` as the Unity window does.
 ## After the November 2026 review: not built, and why

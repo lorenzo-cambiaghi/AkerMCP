@@ -31,6 +31,12 @@ namespace AkerMcp.Shared.Setup
 
         public ConfigFormat Format { get; }
 
+        /// <summary>
+        /// Config files the client used before, or uses in another setup, that may still name a server: read by
+        /// <see cref="ServerCleanup"/>, never written. Cline's VS Code globalStorage file beside ~/.cline is one.
+        /// </summary>
+        public IReadOnlyList<string> OtherConfigPaths { get; }
+
         public AiClientDefinition(
             string id,
             string displayName,
@@ -40,7 +46,8 @@ namespace AkerMcp.Shared.Setup
             bool includeTypeStdio = false,
             string restartHint = "",
             string? projectsProperty = null,
-            ConfigFormat format = ConfigFormat.Json)
+            ConfigFormat format = ConfigFormat.Json,
+            IReadOnlyList<string>? otherConfigPaths = null)
         {
             Id = id;
             DisplayName = displayName;
@@ -53,6 +60,7 @@ namespace AkerMcp.Shared.Setup
                 : restartHint;
             ProjectsProperty = projectsProperty;
             Format = format;
+            OtherConfigPaths = otherConfigPaths ?? Array.Empty<string>();
         }
 
         /// <summary>
@@ -112,9 +120,9 @@ namespace AkerMcp.Shared.Setup
             // VS Code's globalStorage, which is used only when ~/.cline is not there.
             var clineDir = Path.Combine(home, ".cline");
             var clineLegacyDir = Path.Combine(vsCodeUserDir, "globalStorage", "saoudrizwan.claude-dev");
-            var clineSettings = Directory.Exists(clineDir) || !Directory.Exists(clineLegacyDir)
-                ? Path.Combine(clineDir, "data", "settings", "cline_mcp_settings.json")
-                : Path.Combine(clineLegacyDir, "settings", "cline_mcp_settings.json");
+            var clineCurrent = Path.Combine(clineDir, "data", "settings", "cline_mcp_settings.json");
+            var clineLegacy = Path.Combine(clineLegacyDir, "settings", "cline_mcp_settings.json");
+            var clineSettings = Directory.Exists(clineDir) || !Directory.Exists(clineLegacyDir) ? clineCurrent : clineLegacy;
             var clineDetect = Directory.Exists(clineDir) ? clineDir : clineLegacyDir;
 
             return new[]
@@ -179,6 +187,7 @@ namespace AkerMcp.Shared.Setup
                     displayName: "Cline",
                     configPath: clineSettings,
                     detectionPath: clineDetect,
+                    otherConfigPaths: new[] { clineSettings == clineCurrent ? clineLegacy : clineCurrent },
                     rootProperty: "mcpServers",
                     includeTypeStdio: false,
                     restartHint: "Cline reloads its MCP settings by itself; if the server is not listed, restart it from Cline's MCP Servers view."),

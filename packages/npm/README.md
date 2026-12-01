@@ -8,7 +8,7 @@ Launcher for **[AkerMCP](https://github.com/lorenzo-cambiaghi/AkerMCP)**, the li
 npx -y aker-mcp@latest setup
 ```
 
-finds the AI clients installed on this computer and adds AkerMCP to each one, keeping a `.aker-backup` copy of every file it changes. `npx -y aker-mcp@latest doctor` then checks the clients and the running editors. `setup --help` lists the options (one client, a tool profile, a dry run, uninstall).
+finds the AI clients installed on this computer and adds AkerMCP to each one, keeping a `.aker-backup` copy of every file it changes. `npx -y aker-mcp@latest doctor` then checks the clients and the running editors, and `npx -y aker-mcp@latest cleanup` deletes the server versions no client uses any more (`--dry-run` first shows which). `setup --help` lists the options (one client, a tool profile, a dry run, uninstall).
 
 ## Or add it by hand
 

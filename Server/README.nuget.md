@@ -6,6 +6,7 @@ The live MCP server for **Unity**, **Godot 4** and **Stride Game Studio**, as a 
 dotnet tool install -g AkerMcp.Server
 aker-mcp setup     # connects the AI clients installed on this computer (a .aker-backup of each file is kept)
 aker-mcp doctor    # checks the clients and the running editors
+aker-mcp cleanup   # deletes the installed server versions no client uses (--dry-run shows which)
 ```
 
 `aker-mcp setup --help` lists the options. Update with `dotnet tool update -g AkerMcp.Server`.
