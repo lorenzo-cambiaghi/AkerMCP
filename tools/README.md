@@ -93,3 +93,14 @@ required, and the tools say so when they are missing.
 The capture there is taken at nominal resolution and the bounds are in points, so the
 client/window offset that bit on Windows should not exist — but that is an assumption, not a
 measurement. `coords` is how it stops being one.
+
+## check-doc-links.mjs
+
+Every relative link and image in `README.md` and `docs/*.md` points at a file that exists, and every
+`#anchor` names a heading of the file it points into, slugged the way GitHub slugs them (duplicate
+headings get `-1`, `-2`). Links inside code are skipped and external URLs are not fetched. CI runs it
+on every push to main and on every pull request.
+
+```
+node tools/check-doc-links.mjs [file.md ...]
+```

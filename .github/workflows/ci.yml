@@ -1,0 +1,92 @@
+name: CI
+
+# Builds everything that builds without an engine, runs the loopback suite (the server, the IPC and the
+# shared plugin code against a fake engine) and checks what the packages and the docs promise:
+# the npm launcher starts with LF line endings and is in the package, the NuGet tool packs, and
+# every relative link and #anchor in README.md and docs/ resolves. The engine adapters compile inside
+# their editors and are checked there (samples/unity: AkerMcpEditorChecks).
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A newer push to a pull request replaces its run; every push to main keeps its own result.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      # net8.0 for the server, the shared libraries and the tests; net10.0-windows for the Stride launcher.
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: |
+            8.0.x
+            10.0.x
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Build
+        run: dotnet build AkerMcp.sln -c Release --nologo
+
+      - name: Loopback suite
+        run: dotnet run --project tests/AkerMcp.Loopback -c Release --no-build
+
+      - name: NuGet tool package
+        run: dotnet pack Server/AkerMcp.Server.csproj -c Release -o out/nupkg --nologo
+
+      - name: npm launcher
+        shell: bash
+        run: |
+          node --check packages/npm/bin/aker-mcp.js
+          # A CR in the launcher breaks its shebang on macOS and Linux (env looks for "node" plus a CR);
+          # .gitattributes pins LF. Checked on the bytes: Git Bash's grep drops a CR before it matches.
+          node -e "if (require('fs').readFileSync('packages/npm/bin/aker-mcp.js').includes(13)) { console.error('packages/npm/bin/aker-mcp.js has CRLF line endings'); process.exit(1); }"
+          # bin/ is ignored by .gitignore; the launcher is re-included there, and the package must carry it.
+          cd packages/npm
+          npm pack --dry-run --json | node -e "
+            const out = JSON.parse(require('fs').readFileSync(0, 'utf8'));
+            const files = (Array.isArray(out) ? out[0] : Object.values(out)[0]).files.map(f => f.path); // npm 10 / npm 11+
+            if (!files.includes('bin/aker-mcp.js')) { console.error('bin/aker-mcp.js is not in the npm package:', files); process.exit(1); }
+            console.log('npm package:', files.join(', '));"
+
+      - name: Documentation links
+        run: node tools/check-doc-links.mjs
+
+  linux:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 8.0.x
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: Build the server
+        run: dotnet build Server/AkerMcp.Server.csproj -c Release --nologo
+
+      # The launcher as npx runs it on Linux: through its shebang, starting the server it is pointed at.
+      # It downloads the server of its own version, so the two versions must agree.
+      - name: Launcher starts the server
+        run: |
+          chmod +x packages/npm/bin/aker-mcp.js
+          out=$(AKER_MCP_BINARY="$PWD/Server/bin/Release/net8.0/AkerMcp.Server" ./packages/npm/bin/aker-mcp.js --version)
+          echo "$out"
+          npm_version=$(node -p "require('./packages/npm/package.json').version")
+          echo "$out" | grep -q "AkerMcp.Server $npm_version " || { echo "the server is not $npm_version, the npm launcher's version"; exit 1; }

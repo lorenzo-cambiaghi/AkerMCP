@@ -1,5 +1,6 @@
 # AkerMCP — Live MCP Server for Unity, Godot 4 & Stride
 
+[![CI](https://github.com/lorenzo-cambiaghi/AkerMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/lorenzo-cambiaghi/AkerMCP/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/lorenzo-cambiaghi/AkerMCP)](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest)
 [![npm](https://img.shields.io/npm/v/aker-mcp)](https://www.npmjs.com/package/aker-mcp)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
