@@ -78,7 +78,7 @@ cleans up after itself:
 Unity.exe -batchmode -projectPath samples/unity -executeMethod AkerMcpEditorChecks.Run -logFile checks.log
 ```
 
-The exit code is 0 or 1; grep the log for `[checks]`. Measured with it in 6000.6.5 (37 checks, each
+The exit code is 0 or 1; grep the log for `[checks]`. Measured with it in 6000.6.5 (40 checks, each
 mechanism sabotaged once):
 - Without a new undo group, a create and the edits after it came back as one Ctrl+Z.
 - A group opened when a request starts, rather than at its first change, cut a user's drag in two

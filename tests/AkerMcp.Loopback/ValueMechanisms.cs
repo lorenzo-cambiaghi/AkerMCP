@@ -159,6 +159,14 @@ namespace AkerMcp.Loopback
             check("a write hands every object on its path to the hook before reading from it: the holder before its getter runs, the copy the getter made before it is written",
                 order == "visit VmRenderer | read Material | visit material copy | visit FakeVector" && renderer.Shared.Tint.y == 0.5f,
                 order + " / " + visited);
+
+            var particles = new VmParticles();
+            var handle = Fails(() => resolver.Set(particles, "main.startSpeed", "3"));
+            check("a struct from a read-only member that is a handle onto its owner takes the write, and the call succeeds (Unity's ParticleSystem.main.startSpeed answered 'read-only' after setting it)",
+                particles.Speed == 3f && handle == "(no error)", handle);
+            var copy = Fails(() => resolver.Set(particles, "bounds.x", "5"));
+            check("one that hands out a plain copy is an error, not a success that changed nothing",
+                copy.Contains("read-only") && copy.Contains("copy"), copy);
         }
 
         // ---- ReflectionCache: one member where GetProperty(name, IgnoreCase) threw AmbiguousMatchException ----
@@ -488,6 +496,24 @@ namespace AkerMcp.Loopback
                 return Shared;
             }
         }
+    }
+
+    /// <summary>
+    /// Shaped like Unity's ParticleSystem: a read-only property handing out a struct that is a handle onto its owner
+    /// (main, emission, shape...), and one handing out a plain copy.
+    /// </summary>
+    public sealed class VmParticles
+    {
+        public float Speed;
+        public VmModule main => new VmModule(this);
+        public FakeVector bounds => new FakeVector(1, 2, 3);
+    }
+
+    public struct VmModule
+    {
+        private readonly VmParticles _owner;
+        public VmModule(VmParticles owner) { _owner = owner; }
+        public float startSpeed { get => _owner.Speed; set => _owner.Speed = value; }
     }
 
     public sealed class VmMaterial

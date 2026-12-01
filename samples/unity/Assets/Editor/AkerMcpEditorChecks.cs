@@ -58,6 +58,7 @@ public static class AkerMcpEditorChecks
             Section(MaterialWritesGiveTheRendererItsOwnCopy);
             Section(AMaterialSharedInTheSceneIsCopied);
             Section(AValueThatDoesNotFitLeavesNoCopy);
+            Section(ParticleSystemModulesTakeTheWrite);
             Section(PrefabInstanceEditSurvivesReload);
             Section(FailedWriteLeavesNoUndoStep);
         }
@@ -286,6 +287,30 @@ public static class AkerMcpEditorChecks
         Check(error != null, "a value that does not fit is refused");
         Check(renderer.sharedMaterial == shared, "... before the material getter makes a copy");
         Check(before < 0 || UndoRecordCount() == before, "... and it leaves no undo step");
+    }
+
+    /// <summary>
+    /// ParticleSystem.main is a read-only property handing out a struct that is a handle onto the particle system: the
+    /// write lands through it, and the call used to report "read-only" after making it.
+    /// </summary>
+    private static void ParticleSystemModulesTakeTheWrite()
+    {
+        Request(() => new UnitySceneGraph().CreateNode("ParticleSystem", "Sparks", null));
+        var particles = GameObject.Find("Sparks").GetComponent<ParticleSystem>();
+
+        string error = null;
+        try { Request(() => Node("/Sparks").SetProperty("ParticleSystem.main.startSpeedMultiplier", "7")); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error == null && particles.main.startSpeedMultiplier == 7f, "ParticleSystem.main.startSpeedMultiplier is set, and reported set" + (error != null ? ": " + error : ""));
+
+        error = null;
+        try { Request(() => Node("/Sparks").SetProperty("ParticleSystem.main.startSpeed", "9")); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error == null && particles.main.startSpeed.constant == 9f, "ParticleSystem.main.startSpeed takes a number (a MinMaxCurve)" + (error != null ? ": " + error : ""));
+
+        Undo.PerformUndo();
+        Undo.PerformUndo();
+        Check(particles.main.startSpeedMultiplier != 7f, "Ctrl+Z takes the module edits back");
     }
 
     private static void PrefabInstanceEditSurvivesReload()

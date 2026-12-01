@@ -77,7 +77,17 @@ namespace AkerMcp.Shared.Reflection
 
             SetMember(parent, segments[segments.Count - 1], value);
 
-            PropagateValueTypes(chain, segments);
+            if (!PropagateValueTypes(chain, segments))
+            {
+                // A struct came from a read-only member and could not be written back. Some are handles onto their
+                // owner (Unity's ParticleSystem.main: setting startSpeed on the copy sets the particle system), and the
+                // write has landed; others are plain copies, and it is lost. Reading the path again tells them apart.
+                var last = segments[segments.Count - 1];
+                if (!Equals(ResolveSingle(parent, last), Resolve(root, path)))
+                    throw new PropertyPathException(
+                        $"'{path}' was not set: a member on the way is read-only and hands out a copy of a struct, " +
+                        "so the value was written into the copy only.");
+            }
         }
 
         /// <summary>The declared type at the end of <paramref name="path"/>, indexers included, or null when it does not resolve.</summary>
@@ -293,8 +303,10 @@ namespace AkerMcp.Shared.Reflection
         /// through an index is not a member: on a Vec3[] or a List&lt;Vec3&gt; the write was dropped while set_property
         /// reported success.
         /// </summary>
-        private void PropagateValueTypes(object?[] chain, List<string> segments)
+        /// <returns>False when a struct came from a read-only member and was not written back.</returns>
+        private bool PropagateValueTypes(object?[] chain, List<string> segments)
         {
+            bool complete = true;
             for (int i = segments.Count - 1; i >= 1; i--)
             {
                 var holder = chain[i - 1];
@@ -302,9 +314,26 @@ namespace AkerMcp.Shared.Reflection
                 if (holder == null || child == null || !child.GetType().IsValueType) continue;
 
                 var slotType = SegmentType(holder.GetType(), segments[i - 1]);
-                if (slotType != null && slotType.IsValueType)
-                    SetMember(holder, segments[i - 1], child);
+                if (slotType == null || !slotType.IsValueType) continue;
+                if (IsReadOnlyMember(holder.GetType(), segments[i - 1]))
+                {
+                    // Writing it back threw "read-only" after the value had already been set: on a handle such as
+                    // ParticleSystem.main the edit was made and reported as a failure.
+                    complete = false;
+                    continue;
+                }
+                SetMember(holder, segments[i - 1], child);
             }
+            return complete;
+        }
+
+        private bool IsReadOnlyMember(Type type, string segment)
+        {
+            if (TryParseIndexer(segment, out _, out _, out _)) return false;
+            var prop = _cache.GetProperty(type, segment);
+            if (prop != null) return !prop.CanWrite;
+            var field = _cache.GetField(type, segment);
+            return field != null && field.IsInitOnly;
         }
 
         // ---- collections ----
