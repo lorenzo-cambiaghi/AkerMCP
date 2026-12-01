@@ -47,6 +47,8 @@ crashlytics-build.properties
 !samples/unity/ProjectSettings/ProjectVersion.txt
 # The FluidR3 licence notice the README links to, and the server embeds.
 !docs/FluidR3-LICENSE.txt
+# CMake's project file, despite its extension.
+!CMakeLists.txt
 
 # Sample harness junctions — the canonical plugin source lives under plugins/.
 # These are recreated by setup-samples.bat / setup-samples.sh and must never be committed.
@@ -87,3 +89,6 @@ out/
 
 # JavaScript dependencies (samples/threejs, plugs/three)
 node_modules/
+
+# The C++ plug built in place (cmake -B plugs/cpp/build)
+plugs/cpp/build/

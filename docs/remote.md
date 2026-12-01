@@ -87,7 +87,7 @@ The plug's first message, a request:
 |---|---|
 | `protocol` | `1`. Any other number is refused. |
 | `engine`, `version` | What `engine_status` shows; `engine` is also what a server can be pinned to (`AKER_MCP_ENGINE`). It names a file and a pipe, so it is letters, digits, spaces and `. _ + -`, 64 at most. |
-| `language` | The language `execute` and `evaluate` take: `javascript`, `python`, `lua`. Required when `capabilities` has `execute`. |
+| `language` | The language `execute` and `evaluate` take: `javascript`, `python`, `lua`, or `path` for an engine with no scripting language (a probe is then `/Player:position.y`). Required when `capabilities` has `execute` or `evaluate`. |
 | `capabilities` | What the plug serves beyond the scene, from the list below. A tool whose capability is missing answers that the engine does not support it. |
 | `project` | The project folder, if there is one: `get_project_info` and `engine_status` show it, and `write_script` writes inside it. |
 | `assets` | A folder inside `project` (`public/aker`) where the bridge writes the files of `create_sprite` and `create_sound` before handing them over: a plug that cannot write files (a page) still gets them on disk. It may not climb out of the project. |
@@ -101,6 +101,7 @@ error that names the fields it needs, and the plug may send it again.
 |---|---|
 | (always) | `scene.*`, `node.*` |
 | `execute` | `execute`, `evaluate` |
+| `evaluate` | `evaluate` alone: probes without code. The server's `execute` then answers that the engine runs no code. |
 | `capture` | `capture` |
 | `play` | `play.state`, `play.enter`, `play.exit`, `play.pause`, `play.step` |
 | `input` | `input.send` |
@@ -214,6 +215,14 @@ pages), as for any Chrome started with remote debugging.
 
 The same plug works from the app's own code with `attach()`, against `aker-mcp remote`. What the AI sees, and how
 play and pause map onto a page's frame loop, is in [plugs/three](../plugs/three/README.md).
+
+## C++: `akermcp_plug.hpp`
+
+An engine written in C++ includes one header ([`plugs/cpp`](../plugs/cpp/README.md)), implements `akermcp::Engine`
+(its scene, and whichever of capture, play, input and a scripting language it has) and calls `plug.update()` once a
+frame on its main thread: the requests wait for it there, so the engine is never called from another thread. Without
+a scripting language its probes are `path` expressions, `/Player:position.y`, which `assert_state` and `playtest`
+compare like any other.
 
 ## Not bridged yet
 

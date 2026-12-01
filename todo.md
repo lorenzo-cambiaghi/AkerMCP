@@ -230,6 +230,22 @@ for a frame that drew, the browser's key table and modifiers, THREE found among 
       `requestAnimationFrame` (not frozen by exit_play), an object literally named like a sibling index (`Wall[1]`),
       thousands of siblings (each child's path is worked out from its siblings again: quadratic).
 
+### C++ (`plugs/cpp`, `akermcp_plug.hpp`)
+
+Seen working on Windows with MSVC 14.51 (C++17, `/W4`, no warning from the header): its own checks (`plug_tests`, 9:
+JSON both ways, the handshake's hash against RFC 6455's example, PNG, glob), and end to end (`plugs/cpp/test/e2e.mjs`,
+13 checks) with `examples/minimal`, the bridge and the MCP server: the engine found with probes in `path`, query by
+the default tree walk, inspect, a member of a property read and written through the whole value, the engine's own
+refusal, the framebuffer as a screenshot, path probes each with its own error, execute saying the engine runs no
+code, a playtest through the engine's input, exit_play and play_step, create and delete, the engine's log lines, and
+the plug finding a restarted bridge by itself. Seen failing with their piece sabotaged: the read-modify-write of a
+member, the path probes, the reconnection; on the bridge, "evaluate" alone.
+
+- [ ] **Linux and macOS.** The BSD-socket half of the header has never been compiled; the CI's `plugs` job compiles
+      and tests it on both, and has not run yet.
+- [ ] **Not sabotaged**: an answer kept from a connection that has ended (it would land in the next one's
+      handshake), fragmented and ping frames from the bridge, a capture over 65535 bytes of a row.
+
 Decided, not pending: the handshake and the tool descriptions name the remote case in fixed words ("an engine bridged
 by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`") instead of changing with the
 engine. They go out in `initialize` and `tools/list`, before any engine has connected, and the server announces no

@@ -108,7 +108,7 @@ namespace AkerMcp.Server.Remote
                     session.Close();
                     return;
                 }
-                log($"[remote] {hello.Engine} {hello.Version} connected (execute: {(hello.Has("execute") ? hello.Language : "none")}; " +
+                log($"[remote] {hello.Engine} {hello.Version} connected (execute: {(hello.Has("execute") ? hello.Language : "none")}{(!hello.Has("execute") && hello.Has("evaluate") ? $", probes: {hello.Language}" : "")}; " +
                     $"{string.Join(", ", hello.Capabilities)}).");
                 try { await Task.Delay(Timeout.Infinite, session.Closed).ConfigureAwait(false); }
                 catch (OperationCanceledException) { }

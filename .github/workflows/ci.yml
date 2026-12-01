@@ -91,8 +91,9 @@ jobs:
           npm_version=$(node -p "require('./packages/npm/package.json').version")
           echo "$out" | grep -q "AkerMcp.Server $npm_version " || { echo "the server is not $npm_version, the npm launcher's version"; exit 1; }
 
-  # The plugs for engines bridged by `aker-mcp remote`: the three.js one runs its checks in Node against three.js.
-  # Its end-to-end run (plugs/three/test/e2e.mjs) needs a browser: by hand.
+  # The plugs for engines bridged by `aker-mcp remote`. The C++ one is compiled by each platform's own compiler
+  # (Winsock on Windows, BSD sockets on Linux and macOS) and runs its checks; the three.js one runs its checks in
+  # Node against three.js. Their end-to-end runs (plugs/*/test/e2e.mjs) need a browser or a built engine: by hand.
   plugs:
     strategy:
       fail-fast: false
@@ -106,6 +107,12 @@ jobs:
       - uses: actions/setup-node@v7
         with:
           node-version: 22
+
+      - name: C++ plug
+        run: |
+          cmake -S plugs/cpp -B plugs/cpp/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build plugs/cpp/build --config Release
+          ctest --test-dir plugs/cpp/build -C Release --output-on-failure
 
       - name: three.js plug
         working-directory: plugs/three

@@ -56,7 +56,9 @@ namespace AkerMcp.Server.Remote
         protected override IEngineCapabilities CreateCapabilities() => new RemoteCapabilities(_hello);
         protected override IMainThreadDispatcher CreateDispatcher() => new RemoteDispatcher();
         protected override IEditorContext? CreateEditorContext() => _editor;
-        protected override ICodeExecutor? CreateCodeExecutor() => _hello.Has("execute") ? new RemoteCodeExecutor(_session) : null;
+        // An engine without a scripting language (a C++ one) may still evaluate probes: "evaluate" alone.
+        protected override ICodeExecutor? CreateCodeExecutor() =>
+            _hello.HasProbes ? new RemoteCodeExecutor(_session, _hello) : null;
         protected override IScreenCapture? CreateScreenCapture() =>
             _overrides?.Capture ?? (_hello.Has("capture") ? new RemoteScreenCapture(_session) : null);
         protected override IPlayModeController? CreatePlayModeController() =>
@@ -67,7 +69,7 @@ namespace AkerMcp.Server.Remote
         protected override ISoundImporter? CreateSoundImporter() => _hello.Has("sound") ? new RemoteSoundImporter(_session, _hello) : null;
 
         // In the lock file: the server sends this engine its probes as expressions to evaluate, never wrapped in C#.
-        protected override string? ExecuteLanguage => _hello.Has("execute") ? _hello.Language : null;
+        protected override string? ExecuteLanguage => _hello.HasProbes ? _hello.Language : null;
 
         protected override void Log(string message) => Console.Error.WriteLine("[remote] " + message);
         protected override void LogError(string message) => Console.Error.WriteLine("[remote][error] " + message);
@@ -251,7 +253,7 @@ namespace AkerMcp.Server.Remote
         public string EngineName => _hello.Engine;
         public string EngineVersion => _hello.Version;
         public bool SupportsHotReload => false;
-        public bool SupportsCodeExecution => _hello.Has("execute");
+        public bool SupportsCodeExecution => _hello.HasProbes;
         public IEnumerable<string> GetRegisteredTypeNames() => Array.Empty<string>();
         public Type? ResolveType(string typeName) => null;
         public void RegisterTypeAlias(string alias, Type type) { }
@@ -279,7 +281,13 @@ namespace AkerMcp.Server.Remote
     internal sealed class RemoteCodeExecutor : ICodeExecutor, IExpressionEvaluator
     {
         private readonly RemoteSession _session;
-        public RemoteCodeExecutor(RemoteSession session) => _session = session;
+        private readonly RemoteHello _hello;
+
+        public RemoteCodeExecutor(RemoteSession session, RemoteHello hello)
+        {
+            _session = session;
+            _hello = hello;
+        }
 
         public async Task<IReadOnlyList<ExpressionValue>> Evaluate(IReadOnlyList<string> expressions, int timeoutMs, CancellationToken ct = default)
         {
@@ -310,6 +318,14 @@ namespace AkerMcp.Server.Remote
 
         public async Task<CodeExecutionResult> Execute(string code, int timeoutMs = 5000, CancellationToken ct = default)
         {
+            if (!_hello.Has("execute"))
+                return new CodeExecutionResult
+                {
+                    Success = false,
+                    Error = $"{_hello.Engine} runs no code. Read and change it with inspect, get_property, set_property and " +
+                            $"call_method; its probes (sample_state, assert_state, playtest) are '{_hello.Language}' expressions" +
+                            (_hello.Language == "path" ? ", a scene path and a property path: \"/Player:position.y\"." : "."),
+                };
             var watch = System.Diagnostics.Stopwatch.StartNew();
             try
             {

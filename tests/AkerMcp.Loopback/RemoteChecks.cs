@@ -87,6 +87,31 @@ namespace AkerMcp.Loopback
                     badName + " | " + nullCaps);
             }
 
+            // An engine with no scripting language (C++) declares "evaluate" alone: its probes still need a language
+            // ("path"), and the server's execute must answer that it runs no code without asking the plug for one.
+            using (var bare = new RemoteListener(0, token))
+            {
+                _ = bare.RunAsync();
+                using var socket = new ClientWebSocket();
+                await socket.ConnectAsync(new Uri($"ws://127.0.0.1:{bare.Port}/?token={token}"), CancellationToken.None);
+                await socket.SendAsync(JsonSerializer.SerializeToUtf8Bytes(new { jsonrpc = "2.0", id = 1, method = "hello",
+                    @params = new { protocol = 1, engine = "Probes", version = "0", capabilities = new[] { "evaluate" } } }),
+                    WebSocketMessageType.Text, true, CancellationToken.None);
+                var buffer = new byte[4096];
+                string answer;
+                using (var wait = new CancellationTokenSource(5000))
+                {
+                    try { var r = await socket.ReceiveAsync(buffer, wait.Token); answer = Encoding.UTF8.GetString(buffer, 0, r.Count); }
+                    catch (Exception) { answer = "(no answer)"; }
+                }
+                var probesOnly = new RemoteHello { Engine = "Probes", Language = "path", Capabilities = new[] { "evaluate" } };
+                var run = await new RemoteCodeExecutor(null!, probesOnly).Execute("1 + 1");
+                check("remote: \"evaluate\" alone needs its language too, and execute then says the engine runs no code",
+                    answer.Contains("\"error\"") && answer.Contains("evaluate") && probesOnly.HasProbes
+                    && !run.Success && run.Error!.Contains("runs no code") && run.Error.Contains("/Player:position.y"),
+                    answer + " | " + run.Error);
+            }
+
             // A local page (a Vite dev server) is let in with the token, and becomes the session's plug.
             var plug = new FakePlug();
             await plug.Connect(new Uri(url + "?token=" + token), origin: "http://localhost:5173");

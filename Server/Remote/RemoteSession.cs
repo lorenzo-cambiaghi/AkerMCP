@@ -37,6 +37,12 @@ namespace AkerMcp.Server.Remote
         public bool Has(string capability) => Capabilities != null && Array.IndexOf(Capabilities, capability) >= 0;
 
         /// <summary>
+        /// Whether the plug evaluates probes in <see cref="Language"/>: with execute, or with "evaluate" alone, which an
+        /// engine with no scripting language declares (its probes are then "path": "/Player:position.y").
+        /// </summary>
+        public bool HasProbes => Has("execute") || Has("evaluate");
+
+        /// <summary>
         /// What an engine may be called: it becomes a lock file's name and a pipe's, so no separators, no colons, nothing
         /// a file system or a pipe namespace reads as more than a name.
         /// </summary>
@@ -212,12 +218,12 @@ namespace AkerMcp.Server.Remote
                     }
                     // An execute without a language would leave the AI writing C# for it: the language is part of execute.
                     if (hello == null || !RemoteHello.IsValidEngineName(hello.Engine) || hello.Protocol != ProtocolVersion
-                        || (hello.Has("execute") && string.IsNullOrWhiteSpace(hello.Language)))
+                        || (hello.HasProbes && string.IsNullOrWhiteSpace(hello.Language)))
                     {
                         if (isRequest)
                             await Send(new { jsonrpc = "2.0", id = idElement, error = new { code = -32602,
                                 message = $"hello needs {{protocol: {ProtocolVersion}, engine, version, capabilities}}, and a language " +
-                                          "when the capabilities include execute. engine is a name of letters, digits, " +
+                                          "when the capabilities include execute or evaluate. engine is a name of letters, digits, " +
                                           "spaces and . _ + - (64 at most)." } }).ConfigureAwait(false);
                         return;
                     }
