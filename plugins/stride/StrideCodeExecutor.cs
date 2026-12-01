@@ -36,8 +36,13 @@ namespace AkerMcp.StrideAdapter
 
         public IEnumerable<Entity> RootEntities => StrideSceneBridge.GetRootEntities();
 
+        /// <summary>
+        /// A scene path as the tools write it ("/Level/Props/Wall[1]"), or an entity name searched everywhere. A path
+        /// copied from a tool's answer used to find nothing here.
+        /// </summary>
         public Entity? Find(string name)
         {
+            if (name.StartsWith("/", StringComparison.Ordinal)) return StrideSceneGraph.FindByPath(name);
             foreach (var e in AllEntities())
                 if (e.Name == name) return e;
             return null;

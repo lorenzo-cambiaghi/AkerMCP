@@ -136,7 +136,7 @@ namespace AkerMcp.StrideAdapter
         }
 
         // Name[i] for the i-th of several siblings with one name, as every engine writes it (ScenePaths).
-        private static Entity? FindByPath(string? path) =>
+        internal static Entity? FindByPath(string? path) =>
             ScenePaths.Resolve(path, RootEntities(), StrideSceneNode.NameOf, ChildEntities);
 
         internal static IEnumerable<Entity> ChildEntities(Entity entity)

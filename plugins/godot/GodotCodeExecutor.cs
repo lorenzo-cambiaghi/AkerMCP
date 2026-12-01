@@ -42,7 +42,14 @@ namespace AkerMcp.GodotAdapter
             }
         }
 
-        public Node? Find(string name) => SceneRoot?.FindChild(name, recursive: true, owned: false);
+        /// <summary>
+        /// A scene path as the tools write it ("/Main/Props/Wall", "Name[i]" for siblings sharing a name), or a node name
+        /// searched anywhere under the scene root. A path copied from a tool's answer used to find nothing here.
+        /// </summary>
+        public Node? Find(string name) =>
+            name.StartsWith("/", StringComparison.Ordinal)
+                ? GodotSceneGraph.ResolvePath(name)
+                : SceneRoot?.FindChild(name, recursive: true, owned: false);
 
         public T[] FindAll<T>() where T : Node
         {
