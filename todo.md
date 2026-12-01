@@ -228,7 +228,7 @@ project taken from `--project` and not from the page's hello, Windows' device na
       browser two pipes as file descriptors 3 and 4, which .NET's Process does not do.
 - [ ] **WebGPURenderer.** The plug hooks it as it hooks WebGLRenderer; never run.
 - [ ] **Apps unlike the sample**: several renderers, post-processing that only draws into render targets (the plug
-      attaches to the first scene drawn after 30 render calls), a game that kept its own reference to
+      attaches to the scene drawn in the most of its first ten frames), a game that kept its own reference to
       `requestAnimationFrame` (not frozen by exit_play), an object literally named like a sibling index (`Wall[1]`),
       thousands of siblings (each child's path is worked out from its siblings again: quadratic).
 
@@ -272,7 +272,7 @@ set_property writing NaN for a colour's missing channel and an Euler's order; a 
 keys' aliases and capitals; a step's three waits (plug, bridge, server) not growing with its frames; the npm
 launcher starting an old server for `remote` and `three`; in C++, select past FD_SETSIZE, a half-sent frame, a
 destructor blocked on the send lock, a 101 cut short taken as a connection, an underflow refused. Checks now: loopback
-385, the plug in Node 20, C++ 19, end to end three.js 20 and C++ 14.
+386, the plug in Node 20, C++ 20, end to end three.js 20 and C++ 14.
 
 Seen failing with their fix sabotaged: in the plug, the step ended by play, the cancel of a frame the page asked for
 before the plug, the scene chosen by frames rather than draws, following the game to its next scene, the old socket's
@@ -280,6 +280,14 @@ late close, a colour's kept channels, a drag's buttons; on the bridge, the link 
 folder, an error given as a string, a negative timeout. Written and compiled, passing the runs above but never seen
 failing on purpose: this round's C++ fixes, the CDP keys and concurrent holds, the Close frame under the send gate, the
 listener's dispose race, the pool buffers, the probes' wait, the iframe guard, an IDN host's origin (not run at all).
+
+A second pass of the same review found two more, both fixed. In C++, a request refused because a thousand were already
+waiting was refused under a null id, read from the request already moved into the queue: the bridge would have waited
+out its timeout (a plug_tests check sends 1001 requests to an engine that never calls update(); null with the old
+line). On the bridge, a link whose target does not exist yet passed the assets' check, which asked Exists first:
+Windows answers Exists for the link itself, so it held there, but Linux and macOS follow the link, and the write would
+have created its target outside the project. LinkTarget is asked now; the check with a dangling link cannot fail on
+Windows even sabotaged, and a file link cannot be made here at all (no privilege): Linux CI is where both run.
 
 A 101 whose headers never end cannot be seen on this machine: its web filters (an antivirus's, a VPN's) hold back an
 HTTP answer that never ends, even on loopback, and the client gets nothing at all. The check asks only that no

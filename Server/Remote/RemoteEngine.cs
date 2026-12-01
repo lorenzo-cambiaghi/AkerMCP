@@ -566,7 +566,7 @@ namespace AkerMcp.Server.Remote
             // The check above is on the text of the path: a link or a junction inside the project (public pointing at
             // the Desktop) would carry the write elsewhere. No step of the way may be one.
             for (var step = new DirectoryInfo(folder); step != null && step.FullName.Length > rootWithSeparator.Length - 1; step = step.Parent)
-                if (step.Exists && step.Attributes.HasFlag(FileAttributes.ReparsePoint))
+                if (IsLink(step))
                     throw new InvalidOperationException($"'{Path.GetRelativePath(root, step.FullName)}' in the project is a link; nothing written through it.");
             var safe = Regex.Replace(name ?? "", "[^A-Za-z0-9._-]", "_").Trim('.', '_');
             if (safe.Length == 0) safe = "asset";
@@ -575,10 +575,21 @@ namespace AkerMcp.Server.Remote
             if (Regex.IsMatch(safe, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)", RegexOptions.IgnoreCase)) safe = "_" + safe;
             Directory.CreateDirectory(folder);
             var file = Path.Combine(folder, safe + "." + extension);
-            if (File.Exists(file) && new FileInfo(file).Attributes.HasFlag(FileAttributes.ReparsePoint))
+            if (IsLink(new FileInfo(file)))
                 throw new InvalidOperationException($"'{Path.GetRelativePath(root, file)}' is a link; nothing written through it.");
             File.WriteAllBytes(file, bytes);
             return Path.GetRelativePath(root, file).Replace('\\', '/');
+        }
+
+        /// <summary>
+        /// A link or a junction, whether or not what it points at exists: one pointing at a file or a folder not yet there
+        /// is not "existing", and an Exists check let the write follow it out of the project and create it there.
+        /// </summary>
+        private static bool IsLink(FileSystemInfo info)
+        {
+            try { return info.LinkTarget != null || (info.Exists && info.Attributes.HasFlag(FileAttributes.ReparsePoint)); }
+            catch (IOException) { return true; } // unreadable: nothing is written through it
+            catch (UnauthorizedAccessException) { return true; }
         }
     }
 

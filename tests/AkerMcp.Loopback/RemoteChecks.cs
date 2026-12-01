@@ -301,19 +301,46 @@ namespace AkerMcp.Loopback
                 string? atRoot;
                 try { atRoot = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "." }, "root", "png", bytes); }
                 catch (InvalidOperationException ex) { atRoot = "refused: " + ex.Message; }
+                check("remote assets: the project itself (\".\") is inside it", atRoot == "root.png", atRoot);
+
+                // Links inside the project: to a folder outside, to a folder outside that does not exist yet, and (where
+                // the system allows a file link) a file link to a file outside not yet there. A link whose target is
+                // missing is not "existing": an Exists check let the write follow it out and create the target.
                 var elsewhere = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-remote-elsewhere-" + Guid.NewGuid().ToString("N").Substring(0, 8));
                 System.IO.Directory.CreateDirectory(elsewhere);
+                var notYet = System.IO.Path.Combine(elsewhere, "not-yet");
+                var outsideFile = System.IO.Path.Combine(elsewhere, "coin.png");
                 var link = System.IO.Path.Combine(project, "linked");
+                var dangling = System.IO.Path.Combine(project, "dangling");
+                var fileLink = System.IO.Path.Combine(project, "files", "coin.png");
+                System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(fileLink)!);
                 bool linked = MakeDirectoryLink(link, elsewhere);
-                string throughLink;
-                try { throughLink = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "linked/aker" }, "coin", "png", bytes) ?? "null"; }
-                catch (InvalidOperationException ex) { throughLink = "refused: " + ex.Message; }
-                bool leaked = System.IO.Directory.EnumerateFiles(elsewhere, "*", System.IO.SearchOption.AllDirectories).Any();
+                bool danglingMade = MakeDirectoryLink(dangling, notYet);
+                bool fileLinked;
+                try { System.IO.File.CreateSymbolicLink(fileLink, outsideFile); fileLinked = true; } catch (Exception) { fileLinked = false; }
+                string Through(string assets, string name)
+                {
+                    try { return RemoteAssets.Write(new RemoteHello { Project = project, Assets = assets }, name, "png", bytes) ?? "null"; }
+                    catch (InvalidOperationException ex) { return "refused: " + ex.Message; }
+                }
+                if (!linked || !danglingMade)
+                {
+                    Console.WriteLine("  [SKIP] remote assets through a link: this system lets no link be made here");
+                }
+                else
+                {
+                    var throughLink = Through("linked/aker", "coin");
+                    var throughDangling = Through("dangling/aker", "coin");
+                    var throughFile = fileLinked ? Through("files", "coin") : "refused (no file link made)";
+                    bool leaked = System.IO.Directory.EnumerateFileSystemEntries(elsewhere, "*", System.IO.SearchOption.AllDirectories).Any();
+                    check("remote assets: a link inside the project, to a folder outside or to one not there yet, is refused" + (fileLinked ? ", and so is a file link" : ""),
+                        throughLink.StartsWith("refused") && throughDangling.StartsWith("refused") && throughFile.StartsWith("refused") && !leaked,
+                        $"{throughLink} | {throughDangling} | {throughFile} | leaked {leaked}");
+                }
+                try { System.IO.File.Delete(fileLink); } catch { }
                 try { System.IO.Directory.Delete(link); } catch { }
+                try { System.IO.Directory.Delete(dangling); } catch { }
                 try { System.IO.Directory.Delete(elsewhere, true); } catch { }
-                check("remote assets: the project itself is inside it; a link inside the project to a folder outside is refused",
-                    atRoot == "root.png" && linked && throughLink.StartsWith("refused") && !leaked,
-                    $"{atRoot} | linked {linked} | {throughLink} | leaked {leaked}");
 
                 // A count a Python plug writes as 12.0 is 12, not the loss of the whole answer.
                 using var play = System.Text.Json.JsonDocument.Parse("{\"isPlaying\":true,\"frameCount\":12.0,\"fps\":59.5}");
@@ -336,7 +363,7 @@ namespace AkerMcp.Loopback
                 var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe", $"/c mklink /J \"{link}\" \"{target}\"")
                     { UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true });
                 p!.WaitForExit(10_000);
-                return System.IO.Directory.Exists(link);
+                return new System.IO.DirectoryInfo(link).LinkTarget != null;
             }
             catch (Exception) { return false; }
         }
