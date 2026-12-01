@@ -1274,7 +1274,8 @@ private:
                         // An engine that has stopped calling update(): refused at once rather than piled up for ever.
                         Json refusal = Json::object();
                         refusal["jsonrpc"] = "2.0";
-                        refusal["id"] = m["id"];
+                        // From the request kept: parsed (and m, which refers to it) was moved into it above.
+                        refusal["id"] = static_cast<const Json&>(pending.request)["id"];
                         Json error = Json::object();
                         error["code"] = -32000;
                         error["message"] = "the engine is not answering: a thousand requests are waiting for its update()";

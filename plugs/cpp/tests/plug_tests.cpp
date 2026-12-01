@@ -50,6 +50,11 @@ static bool readClientFrame(Socket s, int& opcode, std::string& payload) {
     if (!readAll(s, head, 2)) return false;
     opcode = head[0] & 0x0F;
     size_t len = head[1] & 0x7F;
+    if (len == 126) {
+        unsigned char ext[2];
+        if (!readAll(s, ext, 2)) return false;
+        len = (size_t(ext[0]) << 8) | ext[1];
+    }
     unsigned char mask[4];
     if (!(head[1] & 0x80) || !readAll(s, mask, 4)) return false;
     payload.assign(len, '\0');
@@ -222,6 +227,58 @@ int main() {
     // answer that never ends, no byte arrives and it is "no answer". Either way, no connection.
     check("WebSocket: a 101 whose headers are cut short is not a connection", !cutOpen, cut);
     akermcp::detail::closeSocket(server);
+
+    // ---- a plug whose engine has stopped calling update(): past a thousand waiting requests, each is refused at once,
+    // under its own id (the refusal used to read it from the request already moved into the queue, and sent null).
+    {
+        Socket queueServer = ::socket(AF_INET, SOCK_STREAM, 0);
+        sockaddr_in qa{};
+        qa.sin_family = AF_INET;
+        qa.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        ::bind(queueServer, reinterpret_cast<sockaddr*>(&qa), sizeof qa);
+        ::listen(queueServer, 1);
+        socklen_t qsize = sizeof qa;
+        ::getsockname(queueServer, reinterpret_cast<sockaddr*>(&qa), &qsize);
+        std::string refusedId = "(none)";
+        std::thread bridge([&] {
+            Socket c = ::accept(queueServer, nullptr, nullptr);
+            std::string request;
+            char ch;
+            while (request.find("\r\n\r\n") == std::string::npos && readAll(c, &ch, 1)) request += ch;
+            size_t at = request.find("Sec-WebSocket-Key: ");
+            std::string key = at == std::string::npos ? "" : request.substr(at + 19, request.find("\r\n", at) - at - 19);
+            auto hash = akermcp::detail::sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11");
+            writeAll(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: " +
+                            akermcp::detail::base64(hash.data(), hash.size()) + "\r\n\r\n");
+            int opcode = 0;
+            std::string payload;
+            unsigned char head[2];
+            // The hello may be longer than a short frame: read its length as the client wrote it.
+            if (readAll(c, head, 2)) {
+                size_t len = head[1] & 0x7F;
+                if (len == 126) { unsigned char b[2]; readAll(c, b, 2); len = (size_t(b[0]) << 8) | b[1]; }
+                unsigned char mask[4];
+                readAll(c, mask, 4);
+                payload.assign(len, '\0');
+                if (len) readAll(c, &payload[0], len);
+            }
+            writeAll(c, frame(0x81, R"({"jsonrpc":"2.0","id":"hello","result":{"protocol":1}})"));
+            std::string burst;
+            for (int i = 1; i <= 1001; i++) burst += frame(0x81, "{\"jsonrpc\":\"2.0\",\"id\":" + std::to_string(i) + ",\"method\":\"scene.roots\",\"params\":{}}");
+            writeAll(c, burst);
+            for (int tries = 0; tries < 50 && refusedId == "(none)"; tries++) {
+                if (!readClientFrame(c, opcode, payload)) break;
+                if (payload.find("\"error\"") != std::string::npos) refusedId = akermcp::Json::parse(payload)["id"].dump();
+            }
+            akermcp::detail::closeSocket(c);
+        });
+        {
+            akermcp::Plug plug(tiny, {"ws://127.0.0.1:" + std::to_string(ntohs(qa.sin_port)) + "/", "Queue", "0"});
+            bridge.join(); // never calls plug.update(): the engine has stopped answering
+        }
+        akermcp::detail::closeSocket(queueServer);
+        check("plug: past a thousand waiting requests, one is refused at once under its own id", refusedId == "1001", refusedId);
+    }
 
     // Nothing listens on the port any more. A plug being destroyed raises its stop flag: the connect ends at once,
     // where on Windows a refused one used to take about two seconds.
