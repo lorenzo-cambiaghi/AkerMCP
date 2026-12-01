@@ -94,7 +94,9 @@ namespace AkerMcp.Server.Remote.Cdp
         private static readonly TimeSpan Timeout = TimeSpan.FromSeconds(10);
         private readonly CdpSession _cdp;
         private readonly object _lock = new object();
-        private readonly HashSet<string> _heldKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        // By code ("ShiftLeft", "KeyW"), whatever name the key was given ("Ctrl" or "Control"), with the key name sent
+        // when it went down: the one its keyup must carry ("W" pressed under Shift is released as "W", not "w").
+        private readonly Dictionary<string, (CdpKeys.Key key, string sentName)> _heldKeys = new Dictionary<string, (CdpKeys.Key, string)>();
         private readonly HashSet<string> _heldButtons = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         private double _x, _y;
 
@@ -103,6 +105,10 @@ namespace AkerMcp.Server.Remote.Cdp
         public InputResult SendInput(IReadOnlyList<InputEvent> events)
         {
             int dispatched = 0;
+            // A hold lets go later, while the events after it go on: Right held for 500 ms and Space pressed meanwhile
+            // is a running jump, as the plug's own input and a player's hands make it. Sleeping through each hold made
+            // it a stop, then a jump.
+            var releases = new List<(DateTime at, Action release)>();
             try
             {
                 foreach (var ev in events)
@@ -114,14 +120,13 @@ namespace AkerMcp.Server.Remote.Cdp
                                 return Fail(dispatched, $"unknown key '{ev.Key}' (Space, Enter, Up, W, 5, F1...)");
                             if (ev.Pressed)
                             {
-                                KeyDown(ev.Key!, key);
-                                if (ev.HoldMs > 0) { Thread.Sleep(TimeSpan.FromMilliseconds(Math.Min(ev.HoldMs, 10_000))); KeyUp(ev.Key!, key); }
+                                KeyDown(key);
+                                if (ev.HoldMs > 0) releases.Add((DateTime.UtcNow.AddMilliseconds(Math.Min(ev.HoldMs, 10_000)), () => KeyUp(key)));
                             }
-                            else KeyUp(ev.Key!, key);
+                            else KeyUp(key);
                             break;
                         case "mouse_move":
-                            _x = ev.X;
-                            _y = ev.Y;
+                            lock (_lock) { _x = ev.X; _y = ev.Y; }
                             Mouse("mouseMoved", null);
                             break;
                         case "mouse_button":
@@ -131,7 +136,7 @@ namespace AkerMcp.Server.Remote.Cdp
                             if (ev.Pressed)
                             {
                                 Mouse("mousePressed", button);
-                                if (ev.HoldMs > 0) { Thread.Sleep(TimeSpan.FromMilliseconds(Math.Min(ev.HoldMs, 10_000))); Mouse("mouseReleased", button); }
+                                if (ev.HoldMs > 0) releases.Add((DateTime.UtcNow.AddMilliseconds(Math.Min(ev.HoldMs, 10_000)), () => Mouse("mouseReleased", button)));
                             }
                             else Mouse("mouseReleased", button);
                             break;
@@ -146,19 +151,30 @@ namespace AkerMcp.Server.Remote.Cdp
             {
                 return Fail(dispatched, ex.Message);
             }
+            finally
+            {
+                // Every hold ends, in the order its time comes, even when an event after it failed.
+                foreach (var (at, release) in releases.OrderBy(r => r.at))
+                {
+                    var wait = at - DateTime.UtcNow;
+                    if (wait > TimeSpan.Zero) Thread.Sleep(wait);
+                    try { release(); } catch (CdpException) { /* the page is gone */ }
+                }
+            }
         }
 
         /// <summary>Every key and button still held lets go: on exit_play, as the OS-level path does.</summary>
         public void ReleaseAll()
         {
-            string[] keys, buttons;
+            CdpKeys.Key[] keys;
+            string[] buttons;
             lock (_lock)
             {
-                keys = _heldKeys.ToArray();
+                keys = _heldKeys.Values.Select(v => v.key).ToArray();
                 buttons = _heldButtons.ToArray();
             }
-            foreach (var name in keys)
-                if (CdpKeys.Resolve(name) is { } key) try { KeyUp(name, key); } catch (CdpException) { }
+            foreach (var key in keys)
+                try { KeyUp(key); } catch (CdpException) { }
             foreach (var button in buttons)
                 try { Mouse("mouseReleased", button); } catch (CdpException) { }
         }
@@ -169,9 +185,9 @@ namespace AkerMcp.Server.Remote.Cdp
             lock (_lock)
             {
                 int m = 0;
-                foreach (var held in _heldKeys)
+                foreach (var held in _heldKeys.Values)
                 {
-                    switch (CdpKeys.Resolve(held)?.Name)
+                    switch (held.key.Name)
                     {
                         case "Alt": m |= 1; break;
                         case "Control": m |= 2; break;
@@ -182,14 +198,13 @@ namespace AkerMcp.Server.Remote.Cdp
             }
         }
 
-        private void KeyDown(string name, CdpKeys.Key key)
+        private void KeyDown(CdpKeys.Key key)
         {
-            // Held first: a Shift's own keydown has shiftKey set, as a real one does.
-            lock (_lock) _heldKeys.Add(name);
-            int modifiers = Modifiers();
-            // Shift held: a letter is its capital, as typed.
-            bool shifted = (modifiers & 8) != 0 && key.Code.StartsWith("Key", StringComparison.Ordinal);
+            // Shift held: a letter is its capital, as typed. Held before sending: a Shift's own keydown has shiftKey set.
+            bool shifted = (Modifiers() & 8) != 0 && key.Code.StartsWith("Key", StringComparison.Ordinal);
             var keyName = shifted ? key.Name.ToUpperInvariant() : key.Name;
+            lock (_lock) _heldKeys[key.Code] = (key, keyName);
+            int modifiers = Modifiers();
             var text = shifted ? key.Text?.ToUpperInvariant() : key.Text;
             _cdp.SendSync("Input.dispatchKeyEvent", new
             {
@@ -206,14 +221,19 @@ namespace AkerMcp.Server.Remote.Cdp
             }, Timeout);
         }
 
-        private void KeyUp(string name, CdpKeys.Key key)
+        private void KeyUp(CdpKeys.Key key)
         {
-            lock (_lock) _heldKeys.Remove(name);
+            string sentName;
+            lock (_lock)
+            {
+                sentName = _heldKeys.TryGetValue(key.Code, out var held) ? held.sentName : key.Name;
+                _heldKeys.Remove(key.Code);
+            }
             _cdp.SendSync("Input.dispatchKeyEvent", new
             {
                 type = "keyUp",
                 modifiers = Modifiers(),
-                key = key.Name,
+                key = sentName,
                 code = key.Code,
                 windowsVirtualKeyCode = key.KeyCode,
                 nativeVirtualKeyCode = key.KeyCode,
@@ -223,8 +243,11 @@ namespace AkerMcp.Server.Remote.Cdp
         private void Mouse(string type, string? button)
         {
             int buttons;
+            double x, y;
             lock (_lock)
             {
+                x = _x;
+                y = _y;
                 if (type == "mousePressed") _heldButtons.Add(button!);
                 if (type == "mouseReleased") _heldButtons.Remove(button!);
                 buttons = (_heldButtons.Contains("left") ? 1 : 0) | (_heldButtons.Contains("right") ? 2 : 0) | (_heldButtons.Contains("middle") ? 4 : 0);
@@ -233,8 +256,8 @@ namespace AkerMcp.Server.Remote.Cdp
             {
                 type,
                 modifiers = Modifiers(),
-                x = _x,
-                y = _y,
+                x,
+                y,
                 button = button ?? "none",
                 buttons,
                 clickCount = type == "mouseMoved" ? 0 : 1,

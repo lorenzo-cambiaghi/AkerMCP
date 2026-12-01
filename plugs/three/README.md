@@ -23,7 +23,8 @@ the screenshot includes the page's HTML, and key and mouse events are the browse
 | Option | |
 |---|---|
 | `--project <dir>` | The app's folder. Default: the current folder if it has a `package.json`. `create_sprite` and `create_sound` write into its `public/aker`, `write_script` inside it. It is this folder, never one the page names. |
-| `--browser chrome\|edge\|<path>` | Default: Chrome, else Edge. |
+| `--browser chrome\|edge\|chromium\|<path>` | Default: Chrome, else Edge, else Chromium. |
+| `--port <n>` | The bridge's port on 127.0.0.1 (default: any free one). |
 | `--headless` | No window. |
 | `--size WxH` | Window size, default 1280x800. |
 
@@ -65,7 +66,9 @@ in the AkerMCP repository does exactly this.
   `requestAnimationFrame` callback is held back, and `play_step` lets exactly that many frames through. The game's
   clock stops with it: `performance.now()` (which three.js's `Clock` reads) and the time handed to frame callbacks
   stand still while frozen and move 1/60 s per stepped frame, so a resumed game does not see the pause as one long
-  frame. `Date.now()` keeps real time. Reloading the page (`location.reload()` in execute) is how a game starts over.
+  frame. `Date.now()` keeps real time, and so does an event's `timeStamp`: a page that compares the two, or a
+  scheduler that reads `performance.now()` (React's), sees time stand still while the game is frozen. Reloading the
+  page (`location.reload()` in execute) is how a game starts over.
   A game that kept its own reference to `requestAnimationFrame` from before the plug was attached is not frozen.
 - **Input** with `aker-mcp three` is the browser's own: trusted events, modifiers included (Shift held makes `W` a
   capital), mouse coordinates in the page's CSS pixels, the same pixels as the screenshot's. With `attach()` they are

@@ -126,7 +126,8 @@ namespace AkerMcp.Server.Remote.Cdp
                     try
                     {
                         var lines = File.Exists(portFile) ? File.ReadAllLines(portFile) : Array.Empty<string>();
-                        if (lines.Length > 0 && int.TryParse(lines[0], out var port) && port > 0)
+                        // Both lines written (the port, then the browser's endpoint): the file is complete.
+                        if (lines.Length >= 2 && int.TryParse(lines[0], out var port) && port > 0 && lines[1].StartsWith("/", StringComparison.Ordinal))
                             return new ChromiumLauncher(process, profile, port);
                     }
                     catch (IOException) { /* being written */ }
@@ -155,11 +156,18 @@ namespace AkerMcp.Server.Remote.Cdp
         /// <summary>The DevTools WebSocket of the browser's first page tab.</summary>
         public async Task<Uri> PageEndpoint(CancellationToken ct)
         {
-            using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(5) };
+            using var http = new HttpClient(new HttpClientHandler { UseProxy = false }) { Timeout = TimeSpan.FromSeconds(5) };
             var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
             while (true)
             {
-                var json = await http.GetStringAsync($"http://127.0.0.1:{DebuggingPort}/json/list", ct).ConfigureAwait(false);
+                string json;
+                // The port is written a moment before its HTTP side answers: a refused first try is tried again.
+                try { json = await http.GetStringAsync($"http://127.0.0.1:{DebuggingPort}/json/list", ct).ConfigureAwait(false); }
+                catch (HttpRequestException) when (DateTime.UtcNow < deadline)
+                {
+                    await Task.Delay(200, ct).ConfigureAwait(false);
+                    continue;
+                }
                 using var doc = JsonDocument.Parse(json);
                 foreach (var target in doc.RootElement.EnumerateArray())
                 {

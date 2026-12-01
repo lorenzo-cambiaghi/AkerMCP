@@ -1,4 +1,5 @@
 using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Reflection;
 using System.Text.Json;
@@ -79,17 +80,20 @@ namespace AkerMcp.Server.Remote
                 return 1;
             }
 
-            var origin = page.GetLeftPart(UriPartial.Authority);
+            // Scheme, host and port, as location.origin says them: GetLeftPart kept a user:password@ the page never shows.
+            // An IDN host as the browser says it (punycode), an IPv6 one in its brackets.
+            var host = page.HostNameType == UriHostNameType.IPv6 ? page.Host : page.IdnHost;
+            var origin = $"{page.Scheme}://{host}{(page.IsDefaultPort ? "" : ":" + page.Port)}";
             var token = RemoteListener.NewToken();
             using var stop = new CancellationTokenSource();
             ChromiumLauncher? launcher = null;
             CdpSession? cdp = null;
-            int cleaned = 0;
+            // Each once, whoever comes first (a signal, the end of Run): a signal during the browser's start used to mark
+            // the cleanup done with nothing yet to clean, and the browser that started next was never closed.
             void Cleanup()
             {
-                if (Interlocked.Exchange(ref cleaned, 1) != 0) return;
-                cdp?.Dispose();
-                launcher?.Dispose();
+                Interlocked.Exchange(ref cdp, null)?.Dispose();
+                Interlocked.Exchange(ref launcher, null)?.Dispose();
             }
             Console.CancelKeyPress += (_, e) => { e.Cancel = true; stop.Cancel(); };
             // A closed terminal (SIGHUP, which is CTRL_CLOSE_EVENT on Windows) or a polite kill: the process ends as soon
@@ -107,6 +111,7 @@ namespace AkerMcp.Server.Remote
                 return 1;
             }
 
+            var serving = new List<Task>();
             using (listener)
             {
                 try
@@ -145,17 +150,16 @@ namespace AkerMcp.Server.Remote
                         });
                     };
                     listener.OnRefused += why => Console.Error.WriteLine($"[three] refused a connection: {why}");
-                    listener.OnSession += session => _ = Task.Run(() => RemoteCommand.Serve(session, null, overrides));
+                    listener.OnSession += session => { lock (serving) serving.Add(Task.Run(() => RemoteCommand.Serve(session, null, overrides))); };
                     var running = listener.RunAsync();
 
                     var bridgeUrl = $"ws://127.0.0.1:{listener.Port}/?token={token}";
+                    // No Page.setBypassCSP: it would stay on for any site the tab went to next. A page whose
+                    // Content-Security-Policy has no 'unsafe-eval' gets an execute that says so.
                     await cdp.Send("Page.enable", null, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    // execute compiles the AI's JavaScript with new Function: a page whose Content-Security-Policy has no
-                    // 'unsafe-eval' would refuse it.
-                    await cdp.Send("Page.setBypassCSP", new { enabled = true }, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
                     await cdp.Send("Page.addScriptToEvaluateOnNewDocument",
                         new { source = ThreeInjection.Build(origin, bridgeUrl, project) }, TimeSpan.FromSeconds(10)).ConfigureAwait(false);
-                    var navigated = await cdp.Send("Page.navigate", new { url = page.ToString() }, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
+                    var navigated = await cdp.Send("Page.navigate", new { url = page.AbsoluteUri }, TimeSpan.FromSeconds(30)).ConfigureAwait(false);
                     if (navigated.TryGetProperty("errorText", out var error) && error.GetString() is { Length: > 0 } why)
                         Console.Error.WriteLine($"[three] {page} did not load ({why}). Is the dev server running? Reload the page once it is.");
                     else
@@ -181,6 +185,11 @@ namespace AkerMcp.Server.Remote
                 finally
                 {
                     Cleanup();
+                    listener.Dispose();
+                    // The engines stop and take their lock files with them before the process ends.
+                    Task[] engines;
+                    lock (serving) engines = serving.ToArray();
+                    _ = Task.WhenAny(Task.WhenAll(engines), Task.Delay(5000)).GetAwaiter().GetResult();
                 }
             }
         }
@@ -230,6 +239,8 @@ namespace AkerMcp.Server.Remote
         public static string Build(string origin, string bridgeUrl, string? project) =>
             "(function () {\n" +
             $"  if (location.origin !== {Js(origin)}) return;\n" +
+            // A frame inside the page (a preview, a panel) is not the game: one plug, in the page itself.
+            "  if (window !== window.top) return;\n" +
             PlugSource + "\n" +
             $"  globalThis.AkerMcpThree.autoAttach({{ url: {Js(bridgeUrl)}, project: {Js(project)} }});\n" +
             "})();\n";

@@ -48,7 +48,13 @@ namespace AkerMcp.Server.Remote.Cdp
         {
             var socket = new ClientWebSocket();
             socket.Options.KeepAliveInterval = TimeSpan.FromSeconds(20);
-            await socket.ConnectAsync(webSocketDebuggerUrl, ct).ConfigureAwait(false);
+            socket.Options.Proxy = null; // the browser is on 127.0.0.1: an HTTP_PROXY without NO_PROXY would send it away
+            try { await socket.ConnectAsync(webSocketDebuggerUrl, ct).ConfigureAwait(false); }
+            catch
+            {
+                socket.Dispose();
+                throw;
+            }
             var session = new CdpSession(socket);
             _ = Task.Run(session.Receive);
             return session;
@@ -123,13 +129,15 @@ namespace AkerMcp.Server.Remote.Cdp
         private void Dispatch(string text)
         {
             JsonElement m;
-            try { m = JsonDocument.Parse(text).RootElement.Clone(); }
+            // Disposed: a JsonDocument rents its buffer from a shared pool, and a screenshot is megabytes of it.
+            try { using var document = JsonDocument.Parse(text); m = document.RootElement.Clone(); }
             catch (JsonException) { return; }
             if (m.TryGetProperty("id", out var idElement) && idElement.TryGetInt64(out var id))
             {
                 if (!_pending.TryGetValue(id, out var waiting)) return;
                 if (m.TryGetProperty("error", out var error))
-                    waiting.TrySetException(new CdpException(error.TryGetProperty("message", out var msg) ? msg.GetString() ?? "error" : error.GetRawText()));
+                    waiting.TrySetException(new CdpException(error.ValueKind == JsonValueKind.Object && error.TryGetProperty("message", out var msg)
+                        ? msg.GetString() ?? "error" : error.GetRawText()));
                 else
                     waiting.TrySetResult(m.TryGetProperty("result", out var result) ? result : default);
                 return;

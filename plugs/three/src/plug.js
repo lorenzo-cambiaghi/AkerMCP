@@ -46,6 +46,8 @@
     if (v.isObject3D) return { path: ctx ? pathOf(ctx, v) : null, name: v.name || v.type, type: v.type };
     if (v.isMaterial || v.isTexture || v.isBufferGeometry) return { type: v.type || v.constructor.name, name: v.name || '', uuid: v.uuid };
     if (typeof v.then === 'function') return '[Promise]';
+    if (v instanceof Error) return { error: `${v.name}: ${v.message}` };
+    if (typeof DataView !== 'undefined' && v instanceof DataView) return `[DataView of ${v.byteLength} bytes]`;
     if (hasWindow && typeof Node !== 'undefined' && v instanceof Node) return { element: v.nodeName ? v.nodeName.toLowerCase() : 'node' };
     seen = seen || new Set();
     if (seen.has(v)) return '[circular]';
@@ -63,7 +65,8 @@
       let n = 0;
       for (const key of Object.keys(v)) {
         if (n++ >= 200) { out['…'] = `${Object.keys(v).length - 200} more keys`; break; }
-        out[key] = toJson(ctx, v[key], depth + 1, seen);
+        try { out[key] = toJson(ctx, v[key], depth + 1, seen); }
+        catch (e) { out[key] = `[unreadable: ${e && e.message ? e.message : e}]`; }
       }
       return out;
     } finally {
@@ -84,13 +87,30 @@
     const current = parent[key];
     if (current && current.isColor) {
       if (typeof value === 'string' || typeof value === 'number') current.set(value);
-      else if (value && typeof value === 'object' && 'r' in value) current.setRGB(Number(value.r), Number(value.g), Number(value.b), 'srgb');
+      else if (value && typeof value === 'object' && ('r' in value || 'g' in value || 'b' in value)) {
+        // A channel left out keeps its value (in sRGB, as read): {r:1} is not {r:1, g:NaN, b:NaN}.
+        const now = {};
+        current.getRGB(now, 'srgb');
+        const channel = (c) => {
+          if (!(c in value)) return now[c];
+          const n = Number(value[c]);
+          if (!Number.isFinite(n)) throw new Error(`${label}.${c} must be a number in 0..1`);
+          return n;
+        };
+        current.setRGB(channel('r'), channel('g'), channel('b'), 'srgb');
+      }
       else throw new Error(`${label} is a Color: give "#rrggbb", a CSS colour name, a number or {r,g,b} in 0..1`);
       return;
     }
     const vt = valueTypeOf(current);
     if (vt) {
-      if (Array.isArray(value)) { current.fromArray(value.map(Number)); return; }
+      if (Array.isArray(value)) {
+        // [x, y, z] (and an Euler's order as a string after them): every number a number, or nothing is written.
+        const numbers = vt === 'Euler' && typeof value[value.length - 1] === 'string' ? value.slice(0, -1) : value;
+        if (numbers.some((n) => typeof n !== 'number' || !Number.isFinite(n))) throw new Error(`${label}: ${JSON.stringify(value)} holds something that is not a number`);
+        current.fromArray(value);
+        return;
+      }
       if (!value || typeof value !== 'object') throw new Error(`${label} is a ${vt}: give an object such as {"x":1,"y":2,"z":3}`);
       for (const axis of ['x', 'y', 'z', 'w']) {
         if (axis in value && axis in current) {
@@ -223,7 +243,7 @@
 
   /** "material[0].color.r" as ["material", 0, "color", "r"]. */
   function parseProperty(property) {
-    if (typeof property !== 'string' || property.length === 0) throw new Error('A property path is needed, e.g. "position.x"');
+    if (typeof property !== 'string' || !/[^.\s[\]]/.test(property)) throw new Error('A property path is needed, e.g. "position.x"');
     const tokens = [];
     for (const part of property.split('.')) {
       const re = /([^[\]]+)|\[(\d+)\]/g;
@@ -367,8 +387,20 @@
 
   function compileAsync(code, names) {
     // A bare expression ("scene.children.length") returns its value; anything else runs as a function body.
-    try { return new AsyncFunction(...names, `return (\n${code}\n);`); } catch (e) { /* not an expression */ }
-    return new AsyncFunction(...names, code);
+    try { return new AsyncFunction(...names, `return (\n${code}\n);`); }
+    catch (e) { if (isCspRefusal(e)) throw cspError(); /* else: not an expression */ }
+    try { return new AsyncFunction(...names, code); }
+    catch (e) { throw isCspRefusal(e) ? cspError() : e; }
+  }
+
+  function isCspRefusal(e) {
+    return e && e.name === 'EvalError';
+  }
+
+  function cspError() {
+    const e = new Error("this page's Content-Security-Policy forbids evaluating code ('unsafe-eval'): execute and the probes need it in development");
+    e.name = 'EvalError';
+    return e;
   }
 
   async function runExecute(ctx, code, timeoutMs) {
@@ -386,6 +418,8 @@
     let timer;
     try {
       const run = fn(...helpers(ctx), log);
+      // A script that fails after its time is up has nobody to tell: not an "unhandled rejection" in the page's log.
+      run.catch(() => {});
       const limit = new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`did not finish within ${Math.round(timeoutMs / 100) / 10} s; it may still be running`)), timeoutMs); });
       const value = await Promise.race([run, limit]);
       return { success: true, returnValue: toJson(ctx, value), output: lines.join('\n') || null, elapsedMs: now() - started };
@@ -417,7 +451,9 @@
     const scope = helpers(ctx);
     return expressions.map((expr) => {
       try {
-        const fn = new Function(...SCOPE, `return (\n${expr}\n);`);
+        let fn;
+        try { fn = new Function(...SCOPE, `return (\n${expr}\n);`); }
+        catch (e) { throw isCspRefusal(e) ? cspError() : e; }
         const value = fn(...scope);
         if (value && typeof value.then === 'function') return { error: 'the expression is asynchronous: a probe is read within one frame' };
         return { value: toJson(ctx, value) };
@@ -456,7 +492,10 @@
     playStart: 0,
     pending: new Map(),
     current: null, // the callbacks of the frame being run: a cancel reaches them too
-    nextId: 1,
+    // Far from the browser's own ids, which the page may hold from before the plug: a cancel of one of those goes to
+    // the browser.
+    nextId: 1e9,
+    nativeCancel: null,
     scheduled: false,
     nativeRaf: null,
     nativeNow: null,
@@ -478,6 +517,7 @@
     if (frames.installed || !hasWindow || typeof window.requestAnimationFrame !== 'function') return;
     frames.installed = true;
     frames.nativeRaf = window.requestAnimationFrame.bind(window);
+    frames.nativeCancel = typeof window.cancelAnimationFrame === 'function' ? window.cancelAnimationFrame.bind(window) : null;
     if (typeof performance !== 'undefined' && typeof performance.now === 'function') {
       frames.nativeNow = performance.now.bind(performance);
       // The clock three.js's Clock and most games read: while the game is frozen it stops, so a game that resumes, or
@@ -492,6 +532,7 @@
       return id;
     };
     window.cancelAnimationFrame = function (id) {
+      if (id < 1e9) { if (frames.nativeCancel) frames.nativeCancel(id); return; }
       frames.pending.delete(id);
       if (frames.current) frames.current.delete(id);
     };
@@ -559,6 +600,8 @@
       if (frames.frozenAt !== null) frames.offset = now() - frames.frozenAt;
       frames.frozenAt = null;
       frames.lastTime = 0;
+      // A step under way ends here: the game runs on, and its frames are no longer the step's.
+      finishStep();
       schedule();
     }
   }
@@ -604,7 +647,13 @@
         const scene = ctx.lastScene || ctx.scene;
         const camera = ctx.lastCamera || ctx.camera;
         if (!camera) { done = true; reject(new Error('no camera has rendered the scene yet')); return; }
-        try { ctx.renderer.render(scene, camera); } catch (e) { done = true; reject(e); return; }
+        // To the screen: a render target the app left set would take the frame, and the canvas would read empty.
+        const target = typeof ctx.renderer.getRenderTarget === 'function' ? ctx.renderer.getRenderTarget() : null;
+        try {
+          if (target) ctx.renderer.setRenderTarget(null);
+          ctx.renderer.render(scene, camera);
+        } catch (e) { done = true; reject(e); return; }
+        finally { if (target) ctx.renderer.setRenderTarget(target); }
         take();
       };
       // At the end of the next frame, after everything the app draws in it; a frozen game, or one whose loop does not
@@ -640,7 +689,7 @@
     return null;
   }
 
-  const input = { held: new Set(), x: 0, y: 0 };
+  const input = { held: new Set(), buttons: 0, x: 0, y: 0 };
 
   function keyEvent(type, k) {
     const target = (hasWindow && (document.activeElement || document.body)) || null;
@@ -660,14 +709,20 @@
     const numbers = { left: 0, middle: 1, right: 2 };
     const masks = { left: 1, middle: 4, right: 2 };
     const name = numbers[button] !== undefined ? button : 'left';
+    if (kind === 'down') input.buttons |= masks[name];
+    if (kind === 'up') input.buttons &= ~masks[name];
     const init = {
-      clientX: input.x, clientY: input.y, button: numbers[name], buttons: kind === 'down' ? masks[name] : 0,
+      clientX: input.x, clientY: input.y, button: kind === 'move' ? -1 : numbers[name], buttons: input.buttons,
       pointerId: 1, pointerType: 'mouse', isPrimary: true, bubbles: true, cancelable: true, composed: true,
     };
     const send = (Ctor, type) => { if (typeof Ctor === 'function') target.dispatchEvent(new Ctor(type, init)); };
     if (kind === 'move') { send(global.PointerEvent, 'pointermove'); send(MouseEvent, 'mousemove'); }
     if (kind === 'down') { send(global.PointerEvent, 'pointerdown'); send(MouseEvent, 'mousedown'); }
-    if (kind === 'up') { send(global.PointerEvent, 'pointerup'); send(MouseEvent, 'mouseup'); send(MouseEvent, 'click'); }
+    if (kind === 'up') {
+      send(global.PointerEvent, 'pointerup');
+      send(MouseEvent, 'mouseup');
+      if (name === 'left') send(MouseEvent, 'click'); // the others are auxclick and contextmenu, not click
+    }
   }
 
   async function sendInput(ctx, events) {
@@ -900,6 +955,18 @@
   const logs = { queue: [], sink: null, installed: false, windowStart: 0, sent: 0, dropped: 0 };
 
   function emitLog(level, message) {
+    // A game logging every frame would flood the bridge: past 100 lines in a second, the rest are counted, and said.
+    const t = Date.now();
+    if (t - logs.windowStart >= 1000) {
+      if (logs.dropped > 0) {
+        const note = { level: 'warning', message: `[aker-mcp] ${logs.dropped} console lines left out in one second` };
+        if (logs.sink) logs.sink(note); else logs.queue.push(note);
+      }
+      logs.windowStart = t;
+      logs.sent = 0;
+      logs.dropped = 0;
+    }
+    if (++logs.sent > 100) { logs.dropped++; return; }
     const line = { level, message: String(message).slice(0, 4000) };
     if (logs.sink) logs.sink(line);
     else {
@@ -969,7 +1036,7 @@
     hookRenderer(ctx);
 
     const handlers = createHandlers(ctx);
-    const Socket = o.WebSocket || NativeWebSocket;
+    const Socket = Object.prototype.hasOwnProperty.call(o, 'WebSocket') && o.WebSocket ? o.WebSocket : NativeWebSocket;
     let socket = null;
     let detached = false;
     let retry = 500;
@@ -993,15 +1060,16 @@
       plug: PLUG_VERSION,
     });
 
-    const onMessage = async (event) => {
+    const onMessage = async (ws, event) => {
+      if (ws !== socket) return; // a socket that has been replaced answers nothing more
       let m;
       try { m = JSON.parse(typeof event.data === 'string' ? event.data : String(event.data)); } catch (e) { return; }
       if (!m || typeof m !== 'object') return;
       if (m.id === 'hello' && !m.method) {
         if (m.error) {
           refused = true;
-          console.warn(`[aker-mcp] the bridge refused this plug: ${m.error.message}`);
-          socket.close();
+          console.warn(`[aker-mcp] the bridge refused this plug: ${m.error && m.error.message ? m.error.message : JSON.stringify(m.error)}`);
+          ws.close();
         } else {
           logs.sink = (line) => send({ jsonrpc: '2.0', method: 'log', params: line });
           for (const line of logs.queue.splice(0)) logs.sink(line);
@@ -1023,17 +1091,24 @@
       if (detached || refused || hidden) return;
       await ctx.threeReady; // the hello says which revision
       if (detached || hidden) return;
-      try { socket = new Socket(o.url); } catch (e) { setTimeout(connect, retry); return; }
-      socket.onopen = () => {
+      // One connection at a time: a page restored from the back/forward cache reconnects while the old socket's close
+      // is still on its way, and that close used to schedule a second connect of its own.
+      if (socket && (socket.readyState === 0 || socket.readyState === 1)) return;
+      let ws;
+      try { ws = new Socket(o.url); } catch (e) { setTimeout(connect, retry); return; }
+      socket = ws;
+      ws.onopen = () => {
+        if (ws !== socket) return;
         retry = 500;
         send({ jsonrpc: '2.0', id: 'hello', method: 'hello', params: hello() });
       };
-      socket.onmessage = onMessage;
-      socket.onclose = () => {
+      ws.onmessage = (event) => onMessage(ws, event);
+      ws.onclose = () => {
+        if (ws !== socket) return; // an old socket's close: the new one's logs and retries are not its business
         logs.sink = null;
         if (!detached && !refused && !hidden) { setTimeout(connect, retry); retry = Math.min(retry * 2, 5000); }
       };
-      socket.onerror = () => { /* onclose follows */ };
+      ws.onerror = () => { /* onclose follows */ };
     };
     connect();
 
@@ -1066,20 +1141,31 @@
         if (current === this) current = null;
       },
       get connected() { return !!socket && socket.readyState === 1; },
+      get scene() { return ctx.scene; },
+      get renderer() { return ctx.renderer; },
     };
     return current;
   }
 
+  /**
+   * The renderer reports to whichever plug context is attached now: hooked once, it used to report to the first one
+   * for good, and a plug attached again saw no frame drawn. Only a frame drawn to the screen counts for a capture.
+   */
   function hookRenderer(ctx) {
     const r = ctx.renderer;
-    if (!r || typeof r.render !== 'function' || r.__akerHooked) return;
+    if (!r || typeof r.render !== 'function') return;
+    Object.defineProperty(r, '__akerCtx', { value: ctx, writable: true, configurable: true });
+    if (r.__akerHooked) return;
     const original = r.render;
     r.render = function (scene, camera) {
-      ctx.renderCount++;
-      if (scene && scene.isScene && (!ctx.lastScene || scene === ctx.scene)) ctx.lastScene = scene;
-      if (camera && camera.isCamera && scene === ctx.scene) {
-        ctx.lastCamera = camera;
-        if (!ctx.camera) ctx.camera = camera;
+      const c = this.__akerCtx;
+      if (c) {
+        if (!(typeof this.getRenderTarget === 'function' && this.getRenderTarget())) c.renderCount++;
+        if (scene && scene.isScene && (!c.lastScene || scene === c.scene)) c.lastScene = scene;
+        if (camera && camera.isCamera && scene === c.scene) {
+          c.lastCamera = camera;
+          if (!c.camera) c.camera = camera;
+        }
       }
       return original.apply(this, arguments);
     };
@@ -1095,27 +1181,46 @@
     installLogHooks();
     if (!hasWindow) return;
     const devtools = window.__THREE_DEVTOOLS__ || (window.__THREE_DEVTOOLS__ = new EventTarget());
-    const seen = { renderers: [] };
+    const seen = new Set();
+    const attachTo = (renderer, scene, camera) => attach({ ...config, scene, renderer, camera });
     devtools.addEventListener('observe', (event) => {
       const d = event.detail;
       if (!d || !(d.isWebGLRenderer || d.isWebGPURenderer || (typeof d.render === 'function' && d.domElement))) return;
-      if (seen.renderers.includes(d)) return;
-      seen.renderers.push(d);
+      if (seen.has(d)) return;
+      seen.add(d);
       const original = d.render;
-      let first = null;
+      const intoTargets = new Map(); // scene -> { count, camera }: what this renderer drew off the screen
+      let since = -1;
       let calls = 0;
+      let streak = { scene: null, count: 0 };
+      // Kept for the page's whole life: the scene to attach to can change after the first one.
       d.render = function (scene, camera) {
         const result = original.apply(this, arguments);
-        if (current) { d.render = original; return result; }
-        const drawable = scene && scene.isScene && camera && camera.isCamera;
-        if (drawable && !first) first = { scene, camera };
-        // The first scene drawn with a camera to the screen is the game's; a render into a target is a pass. An app
-        // that only ever draws its scene into targets (post-processing) gets the first scene it drew, soon after.
-        const toScreen = drawable && !(this.getRenderTarget && this.getRenderTarget());
-        if (toScreen || (first && ++calls >= 30)) {
-          d.render = original;
-          const chosen = toScreen ? { scene, camera } : first;
-          attach({ ...config, scene: chosen.scene, renderer: this, camera: chosen.camera });
+        if (!(scene && scene.isScene && camera && camera.isCamera)) return result; // a pass's quad, not a scene
+        const toScreen = !(typeof this.getRenderTarget === 'function' && this.getRenderTarget());
+        if (current && current.renderer === this && current.scene === scene) { streak.count = 0; return result; }
+        if (toScreen) {
+          // Drawn to the screen: the game's scene. Once attached, another scene drawn to the screen 30 times while the
+          // attached one is not drawn at all is the game moving on (a level after its menu, React StrictMode's second
+          // renderer): the plug follows. A HUD drawn over the game every frame never gets there.
+          if (!current) { attachTo(this, scene, camera); return result; }
+          if (streak.scene !== scene) streak = { scene, count: 0 };
+          if (++streak.count >= 30) { streak = { scene: null, count: 0 }; attachTo(this, scene, camera); }
+          return result;
+        }
+        if (current) return result;
+        // Only ever into targets (post-processing): after ten frames, the scene drawn in the most frames. The first one
+        // drawn was the wrong guess, and so is the one drawn most times: PMREMGenerator draws its environment scene
+        // several times over, all in the one frame before the game's first.
+        const entry = intoTargets.get(scene) || { count: 0, frame: -1, camera };
+        if (entry.frame !== frames.frameCount) { entry.count++; entry.frame = frames.frameCount; }
+        entry.camera = camera;
+        intoTargets.set(scene, entry);
+        if (since < 0) since = frames.frameCount;
+        if (frames.frameCount - since >= 10 || ++calls >= 300) {
+          let best = null;
+          for (const [s, e] of intoTargets) if (!best || e.count > best.e.count) best = { s, e };
+          attachTo(this, best.s, best.e.camera);
         }
         return result;
       };
@@ -1131,6 +1236,7 @@
       toJson, assign, segmentsOf, pathOf, resolve, parseProperty, propertiesOf, methodsOf, createHandlers, runEvaluate, runExecute, keyOf,
       frames, installFrameHook, setRunning, step, gameNow, playState, sendInput,
       scriptsCollecting: () => executeCollectors.size,
+      current: () => current,
     },
   };
 })(typeof globalThis !== 'undefined' ? globalThis : window);
