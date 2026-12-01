@@ -2,7 +2,7 @@
 
 ## MCP Tools
 
-Every tool definition rides in your client's context on every turn, so the set is layered. `core` (14 tools, about 2,300 tokens of definitions) is inspect, edit, execute, screenshot, logs and compile. `standard` (27 tools, about 4,100 tokens, the default) adds scripts, scenes, play control, the engine pin and the OS window tools that unblock a modal dialog. `full` (42 tools, about 8,100 tokens) adds sprite, sound and music authoring, the verification tools, `playtest`, the build pipeline and `ui_action`. Pick one with `--profile core` in the server's arguments or `AKER_MCP_PROFILE=core` in its environment; `AKER_MCP_TOOLS_INCLUDE=playtest,build_player` adds single tools to a profile and `AKER_MCP_TOOLS_EXCLUDE` removes them. A call to a hidden tool answers with the profile that hid it and how to load it, and the handshake instructions list the hidden ones, so the model asks instead of guessing.
+Every tool definition rides in your client's context on every turn, so the set is layered. `core` (14 tools, about 2,300 tokens of definitions) is inspect, edit, execute, screenshot, logs and compile. `standard` (28 tools, about 4,300 tokens, the default) adds batch edits, scripts, scenes, play control, the engine pin and the OS window tools that unblock a modal dialog. `full` (43 tools, about 8,300 tokens) adds sprite, sound and music authoring, the verification tools, `playtest`, the build pipeline and `ui_action`. Pick one with `--profile core` in the server's arguments or `AKER_MCP_PROFILE=core` in its environment; `AKER_MCP_TOOLS_INCLUDE=playtest,build_player` adds single tools to a profile and `AKER_MCP_TOOLS_EXCLUDE` removes them. A call to a hidden tool answers with the profile that hid it and how to load it, and the handshake instructions list the hidden ones, so the model asks instead of guessing.
 
 Every tool carries the four MCP hints (read-only, destructive, idempotent, open-world), so a client can auto-approve the reads and ask before `delete`, `execute`, `call_method`, `send_input`, `ui_action`, `write_script`, `new_scene`, `open_scene`, `switch_build_target` and `build_player`.
 
@@ -13,6 +13,7 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 | `inspect` | core | Components, properties, methods and children of a scene object or of a type; `depth`, `include_methods`, `filter` |
 | `get_property` | core | Read one property by dot path (`position`, `Rigidbody.mass`, `MeshRenderer.material.color.r`) |
 | `set_property` | core | Set one property by dot path; structs as JSON objects. Undoable on Unity and Stride; on Godot not yet |
+| `set_properties` | standard | Up to 64 `set_property` edits, on one object or many, in one call and one undo step (Unity, Stride). Each edit is reported, ok or its error, and the others still apply. A plugin older than the tool gets them one by one, each its own undo step |
 | `call_method` | core | Invoke a method on a scene object or a static member of a type; string arguments, converted |
 | `query` | core | Find objects by type, name glob or regex, tag or property values |
 | `create` | core | Add an object with a type, name, optional parent and initial properties, with undo |

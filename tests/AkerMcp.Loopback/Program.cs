@@ -104,8 +104,11 @@ namespace AkerMcp.Loopback
             // parameters are 2,500 characters that only a session driving the interface by hand pays,
             // which is why the tool sits in 'full' and not in 'standard'. Then to 33,000 for
             // create_music, whose channel/note grammar has to be written out — a model cannot guess
-            // that "-" holds a note — and which likewise only the authoring profile pays for.
-            var budget = new Dictionary<string, int> { ["core"] = 10_000, ["standard"] = 17_500, ["full"] = 33_000 };
+            // that "-" holds a note — and which likewise only the authoring profile pays for. Then to 34,000
+            // for set_properties (about 700 characters, in 'standard' as well): eight edits are one call and one
+            // undo step instead of eight round trips, or an execute script that records no undo at all.
+            // 'standard' from 17,500 to 18,000 for the same tool, which left it 150 characters short of its ceiling.
+            var budget = new Dictionary<string, int> { ["core"] = 10_000, ["standard"] = 18_000, ["full"] = 34_000 };
             foreach (var profile in new[] { "core", "standard", "full" })
             {
                 var r2 = new ToolRegistry(engine);
@@ -810,6 +813,53 @@ namespace AkerMcp.Loopback
             {
                 Check("the fetch checks (skipped: a font is cached on this machine)", true);
             }
+
+            // set_properties end to end: the loopback scene has no such objects, so nothing applies, which is an error.
+            var batchMiss = await Call(reg, "set_properties", new { edits = new[] { new { object_path = "/Ghost", property_path = "x", value = 1 } } });
+            Check("set_properties reaches the plugin as one request; a batch where nothing applied is an error with each edit's reason",
+                batchMiss.IsError && Text(batchMiss).Contains("\"succeeded\":0") && Text(batchMiss).Contains("Object not found: /Ghost"), Text(batchMiss));
+            var batchBig = await Call(reg, "set_properties", new { edits = Enumerable.Range(0, 65).Select(i => new { object_path = "/Ghost", property_path = "x", value = i }).ToArray() });
+            Check("set_properties refuses more than 64 edits before sending anything", batchBig.IsError && Text(batchBig).Contains("at most 64"), Text(batchBig));
+            // An older plugin: the exact answer it gives for a method it has never heard of, read off the wire.
+            var unknown = await engine.ForwardToolCall("aker_no_such_method", null, cts.Token);
+            Check("a plugin's answer to a method it does not know is recognised, anchored",
+                ToolRegistry.IsUnknownMethod(unknown, "aker_no_such_method") && !ToolRegistry.IsUnknownMethod(unknown, "aker_no_such")
+                && !ToolRegistry.IsUnknownMethod(ToolResult.Error("NullReferenceException: at Unknown method: aker_no_such_method"), "aker_no_such_method"),
+                Text(unknown));
+            var oneByOneEdits = JsonSerializer.Deserialize<JsonElement>("[{\"object_path\":\"/A\",\"property_path\":\"x\",\"value\":1},{\"object_path\":\"/B\",\"property_path\":\"x\",\"value\":2}]");
+            var sentOneByOne = new List<string>();
+            var fallback = await ToolRegistry.SetPropertiesOneByOne(oneByOneEdits, edit =>
+            {
+                var path = edit.GetProperty("object_path").GetString()!;
+                sentOneByOne.Add(path);
+                return Task.FromResult(path == "/B" ? ToolResult.Error("Object not found: /B") : ToolResult.Text("ok"));
+            });
+            Check("with an older plugin set_properties sends each edit as a set_property and reports each, saying they are separate undo steps",
+                !fallback.IsError && sentOneByOne.SequenceEqual(new[] { "/A", "/B" }) && Text(fallback).Contains("\"succeeded\":1")
+                && Text(fallback).Contains("Object not found: /B") && Text(fallback).Contains("each its own undo step"), Text(fallback));
+
+            // An editor held by a modal dialog: the first edit times out, and the rest are not sent at 30 s each.
+            var fourEdits = JsonSerializer.Deserialize<JsonElement>("[" + string.Join(",", new[] { "A", "B", "C", "D" }
+                .Select(n => "{\"object_path\":\"/" + n + "\",\"property_path\":\"x\",\"value\":1}")) + "]");
+            var tried = new List<string>();
+            var heldBatch = await ToolRegistry.SetPropertiesOneByOne(fourEdits, edit =>
+            {
+                var path = edit.GetProperty("object_path").GetString()!;
+                tried.Add(path);
+                return Task.FromResult(path == "/B"
+                    ? ToolResult.Error("Tool 'set_property' timed out after 30 s (engine still connected).")
+                    : ToolResult.Text("ok"));
+            });
+            Check("the one-by-one path stops at an edit that timed out and reports the rest as not sent",
+                tried.SequenceEqual(new[] { "/A", "/B" }) && Text(heldBatch).Contains("\"succeeded\":1") && Text(heldBatch).Contains("not sent"),
+                string.Join(",", tried) + " | " + Text(heldBatch));
+
+            var shortened = new AkerMcp.Shared.Protocol.BatchErrors();
+            var longError = "Cannot resolve 'masss' on Rigidbody. Available members: " + new string('m', 2000);
+            var firstReport = shortened.Report(longError, 0);
+            var repeat = shortened.Report(longError, 3);
+            Check("a batch's errors stay short: a long one is cut, a repeat points at the first",
+                firstReport.Length < 600 && firstReport.EndsWith("(cut)") && repeat == "same error as results[0]", repeat);
 
             Check("an engine with no IAgentConsent is recognised, however it says so",
                 ConsentGate.IsNoPolicyAnswer("NOT_SUPPORTED: whatever")

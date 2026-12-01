@@ -46,6 +46,7 @@ namespace AkerMcp.Server
             ["take_screenshot"] = Read(),
             // scene: edit (undoable)
             ["set_property"] = Edit(idempotent: true),
+            ["set_properties"] = Edit(idempotent: true),
             ["create"] = Edit(idempotent: false),
             ["select"] = Edit(idempotent: true),
             ["refresh_scripts"] = Edit(idempotent: true),

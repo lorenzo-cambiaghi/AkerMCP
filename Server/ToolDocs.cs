@@ -55,11 +55,16 @@ namespace AkerMcp.Server
                 "properties and not to check compilation.",
 
             // ---- scene: edit ---------------------------------------------------
+            ["set_properties"] =
+                "Several set_property edits in one call, one undo step on Unity and Stride: edits is a list of " +
+                "{object_path, property_path, value} (at most 64), on one object or many. Each edit is " +
+                "reported, ok or its error; the others still apply.",
+
             ["set_property"] =
                 "Set one property by dot path (same syntax as get_property). Values: " +
                 "primitives, or JSON objects for structs: vector {\"x\":1,\"y\":2,\"z\":3}, colour " +
-                "{\"r\":1,\"g\":0,\"b\":0,\"a\":1}, quaternion {\"x\":0,\"y\":0,\"z\":0,\"w\":1}. For many " +
-                "objects use one execute script instead.",
+                "{\"r\":1,\"g\":0,\"b\":0,\"a\":1}, quaternion {\"x\":0,\"y\":0,\"z\":0,\"w\":1}. Several edits: " +
+                "set_properties.",
 
             ["call_method"] =
                 "Invoke a method on a scene object (/Player, SetActive, [false]; Rigidbody.AddForce names the " +

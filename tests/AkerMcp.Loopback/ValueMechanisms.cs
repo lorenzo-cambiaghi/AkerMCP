@@ -331,6 +331,27 @@ namespace AkerMcp.Loopback
                 check("call_method hands an argument over as JSON: an object reaches Log(Vector3), not Log(string) as its text",
                     node.Body.Last == "log vector 2", node.Body.Last);
 
+                var batch = await Ask(handler, "set_properties", new
+                {
+                    edits = new object[]
+                    {
+                        new { object_path = "/V", property_path = "Scale", value = 2.5 },
+                        new { object_path = "/Nobody", property_path = "Scale", value = 1 },
+                        new { object_path = "/V", property_path = "Mode", value = "SolidColor" },
+                    }
+                });
+                check("set_properties applies every edit it can inside one undo batch and reports each: two ok, the missing object with its error",
+                    batch.Success && node.State.Scale == 2.5f && node.State.Mode == FakeMode.SolidColor
+                    && Reply(batch).Contains("\"succeeded\":2") && Reply(batch).Contains("Object not found: /Nobody")
+                    && graph.BatchesOpened == 1 && graph.LookupsInBatch == 3 && !graph.InBatch,
+                    Reply(batch) + $" (batches {graph.BatchesOpened}, lookups inside {graph.LookupsInBatch})");
+                var tooMany = await Ask(handler, "set_properties", new
+                {
+                    edits = Enumerable.Range(0, 65).Select(i => new { object_path = "/V", property_path = "Scale", value = 9 }).ToArray()
+                });
+                check("set_properties refuses more than 64 edits, before applying any",
+                    !tooMany.Success && Reply(tooMany).Contains("at most 64") && node.State.Scale == 2.5f, Reply(tooMany));
+
                 node.State.Asset = new FakeAsset();
                 var cleared = await Ask(handler, "set_property", new { object_path = "/V", property_path = "Asset", value = (object?)null });
                 check("set_property with null clears a reference", cleared.Success && node.State.Asset == null, Reply(cleared));
@@ -578,9 +599,26 @@ namespace AkerMcp.Loopback
         public IEnumerable<MethodDescriptor> GetMethods() => Array.Empty<MethodDescriptor>();
     }
 
-    public sealed class VmGraph : ISceneGraph
+    /// <summary>A scene graph with an undo batch, as Stride's: counts the batches, and the lookups made inside one.</summary>
+    public sealed class VmGraph : ISceneGraph, IUndoBatch
     {
         public readonly Dictionary<string, VmNode> Nodes = new Dictionary<string, VmNode>();
+        public int BatchesOpened, LookupsInBatch;
+        public bool InBatch;
+
+        public IDisposable BeginUndoBatch(string name)
+        {
+            BatchesOpened++;
+            InBatch = true;
+            return new Closer(() => InBatch = false);
+        }
+
+        private sealed class Closer : IDisposable
+        {
+            private readonly Action _close;
+            public Closer(Action close) { _close = close; }
+            public void Dispose() => _close();
+        }
 
         public VmNode Add(VmNode node)
         {
@@ -588,7 +626,12 @@ namespace AkerMcp.Loopback
             return node;
         }
 
-        public ISceneNode? GetNode(string path) => Nodes.TryGetValue(path, out var node) ? node : null;
+        public ISceneNode? GetNode(string path)
+        {
+            if (InBatch) LookupsInBatch++;
+            return Nodes.TryGetValue(path, out var node) ? node : null;
+        }
+
         public IEnumerable<ISceneNode> GetRootNodes() => Nodes.Values;
         public IEnumerable<ISceneNode> Query(QueryFilter filter) => Nodes.Values;
         public ISceneNode CreateNode(string type, string? name, string? parentPath) => Add(new VmNode("/" + (name ?? type)));

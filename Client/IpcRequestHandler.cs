@@ -10,6 +10,7 @@ using System.Threading;
 using System.Threading.Tasks;
 using AkerMcp.Shared.Abstraction;
 using AkerMcp.Shared.Ipc;
+using AkerMcp.Shared.Protocol;
 using AkerMcp.Shared.Reflection;
 using AkerMcp.Shared.Serialization;
 
@@ -137,6 +138,7 @@ namespace AkerMcp.Client
                     IpcConstants.Methods.Inspect => await HandleInspect(request, ct),
                     IpcConstants.Methods.GetProperty => await HandleGetProperty(request, ct),
                     IpcConstants.Methods.SetProperty => await HandleSetProperty(request, ct),
+                    IpcConstants.Methods.SetProperties => await HandleSetProperties(request, ct),
                     IpcConstants.Methods.CallMethod => await HandleCallMethod(request, ct),
                     IpcConstants.Methods.Query => await HandleQuery(request, ct),
                     IpcConstants.Methods.Create => await HandleCreate(request, ct),
@@ -575,6 +577,56 @@ namespace AkerMcp.Client
 
                 node.SetProperty(propertyPath, ValueFor(node, propertyPath, valueElement));
                 return $"Property '{propertyPath}' set successfully on {objectPath}";
+            }, ct);
+        }
+
+        /// <summary>
+        /// set_properties: every edit in one main-thread action, inside the engine's undo batch when it has one
+        /// (<see cref="IUndoBatch"/>), so one Ctrl+Z takes them all back. An edit that fails is reported with its error and
+        /// the others still apply, as create reports a property it could not set.
+        /// </summary>
+        private async Task<string> HandleSetProperties(IpcRequest request, CancellationToken ct)
+        {
+            var args = ParseArgs(request);
+            if (!args.TryGetProperty("edits", out var editsElement) || editsElement.ValueKind != JsonValueKind.Array)
+                throw new RequestFailure("set_properties needs 'edits': an array of {object_path, property_path, value}.");
+            var edits = editsElement.EnumerateArray().Select(e => e.Clone()).ToList();
+            if (edits.Count == 0)
+                throw new RequestFailure("set_properties got no edits.");
+            if (edits.Count > IpcConstants.Methods.MaxBatchEdits)
+                throw new RequestFailure($"set_properties takes at most {IpcConstants.Methods.MaxBatchEdits} edits; got {edits.Count}. Split the batch, or use one execute script.");
+
+            return await _dispatcher.RunOnMainThread(() =>
+            {
+                var results = new List<object>(edits.Count);
+                var errors = new BatchErrors();
+                int succeeded = 0;
+                var name = edits.Count == 1 ? "MCP: Set 1 property" : $"MCP: Set {edits.Count} properties";
+                using (_sceneGraph is IUndoBatch batch ? batch.BeginUndoBatch(name) : null)
+                {
+                    foreach (var edit in edits)
+                    {
+                        string? objectPath = null, propertyPath = null;
+                        try
+                        {
+                            objectPath = edit.TryGetProperty("object_path", out var o) ? o.GetString() : null;
+                            propertyPath = edit.TryGetProperty("property_path", out var p) ? p.GetString() : null;
+                            if (string.IsNullOrEmpty(objectPath) || string.IsNullOrEmpty(propertyPath) || !edit.TryGetProperty("value", out var value))
+                                throw new RequestFailure("each edit needs object_path, property_path and value");
+                            var node = _sceneGraph.GetNode(objectPath!) ?? throw new RequestFailure($"Object not found: {objectPath}");
+                            node.SetProperty(propertyPath!, ValueFor(node, propertyPath!, value));
+                            succeeded++;
+                            results.Add(new { object_path = objectPath, property_path = propertyPath, ok = true });
+                        }
+                        catch (Exception ex)
+                        {
+                            var cause = ex is System.Reflection.TargetInvocationException { InnerException: { } inner } ? inner : ex;
+                            var error = errors.Report(cause is RequestFailure ? cause.Message : $"{cause.GetType().Name}: {cause.Message}", results.Count);
+                            results.Add(new { object_path = objectPath, property_path = propertyPath, ok = false, error });
+                        }
+                    }
+                }
+                return JsonSerializer.Serialize(new { succeeded, failed = edits.Count - succeeded, results }, _compactJsonOptions);
             }, ct);
         }
 

@@ -158,6 +158,28 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall("set_property", args, ct));
 
+            Register("set_properties", ToolDocs.Describe("set_properties"),
+                ParseSchema(@"{
+                    ""type"": ""object"",
+                    ""properties"": {
+                        ""edits"": {
+                            ""type"": ""array"",
+                            ""maxItems"": 64,
+                            ""items"": {
+                                ""type"": ""object"",
+                                ""properties"": {
+                                    ""object_path"": { ""type"": ""string"" },
+                                    ""property_path"": { ""type"": ""string"" },
+                                    ""value"": {}
+                                },
+                                ""required"": [""object_path"", ""property_path"", ""value""]
+                            }
+                        }
+                    },
+                    ""required"": [""edits""]
+                }"),
+                SetProperties);
+
             Register("call_method", ToolDocs.Describe("call_method"),
                 ParseSchema(@"{
                     ""type"": ""object"",
@@ -684,6 +706,94 @@ namespace AkerMcp.Server
                     }
                 }"),
                 HandlePlaytest);
+        }
+
+        /// <summary>
+        /// set_properties: checked here (the shape, the cap) before anything reaches the engine, then sent as one request,
+        /// which the plugin applies in one main-thread action and one undo step. A plugin older than the method answers
+        /// "Unknown method": the edits then go one set_property at a time, with the same report and a note that each is its
+        /// own undo step. A batch where nothing applied is an error, so it cannot pass for a success.
+        /// </summary>
+        private async Task<ToolResult> SetProperties(JsonElement? args, CancellationToken ct)
+        {
+            if (args is not { } a || !a.TryGetProperty("edits", out var edits) || edits.ValueKind != JsonValueKind.Array)
+                return ToolResult.Error("set_properties needs 'edits': an array of {object_path, property_path, value}.");
+            var count = edits.GetArrayLength();
+            if (count == 0) return ToolResult.Error("set_properties got no edits.");
+            if (count > IpcConstants.Methods.MaxBatchEdits)
+                return ToolResult.Error($"set_properties takes at most {IpcConstants.Methods.MaxBatchEdits} edits; got {count}. " +
+                                        "Split the batch, or use one execute script.");
+
+            var result = await _engine.ForwardToolCall(IpcConstants.Methods.SetProperties, args, ct);
+            if (IsUnknownMethod(result, IpcConstants.Methods.SetProperties))
+                return await SetPropertiesOneByOne(edits, edit => _engine.ForwardToolCall(IpcConstants.Methods.SetProperty, edit, ct));
+            if (result.IsError) return result;
+            var text = result.Content.Count > 0 ? result.Content[0].Text ?? "" : "";
+            return Succeeded(text) == 0 ? ToolResult.Error(text) : result;
+        }
+
+        /// <summary>
+        /// The answer of a plugin that has never heard of <paramref name="method"/>: anchored at the start, and the name must
+        /// end there ("Unknown method: set_property" is not "set_properties").
+        /// </summary>
+        internal static bool IsUnknownMethod(ToolResult result, string method)
+        {
+            if (!result.IsError || result.Content.Count == 0) return false;
+            var text = result.Content[0].Text ?? "";
+            var prefix = $"InvalidOperationException: Unknown method: {method}";
+            if (!text.StartsWith(prefix, StringComparison.Ordinal)) return false;
+            return text.Length == prefix.Length || !(char.IsLetterOrDigit(text[prefix.Length]) || text[prefix.Length] == '_');
+        }
+
+        internal static async Task<ToolResult> SetPropertiesOneByOne(JsonElement edits, Func<JsonElement, Task<ToolResult>> setOne)
+        {
+            var results = new List<object>();
+            int succeeded = 0;
+            string? stopped = null;
+            var errors = new BatchErrors();
+            foreach (var edit in edits.EnumerateArray())
+            {
+                string? Field(string name) => edit.ValueKind == JsonValueKind.Object && edit.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;
+                if (stopped != null)
+                {
+                    results.Add(new { object_path = Field("object_path"), property_path = Field("property_path"), ok = false, error = "not sent: " + stopped });
+                    continue;
+                }
+                var one = await setOne(edit);
+                var text = one.Content.Count > 0 ? one.Content[0].Text ?? "" : "";
+                if (one.IsError)
+                {
+                    // A timeout or a lost connection would only repeat for every edit left, 30 seconds each: an editor held
+                    // by a modal dialog made a 64-edit batch wait half an hour.
+                    if (text.StartsWith(EngineConnection.EngineDisconnectedPrefix, StringComparison.Ordinal) || text.Contains(" timed out after "))
+                        stopped = "the editor stopped answering at an earlier edit (a timed-out edit may still apply once it does)";
+                    results.Add(new { object_path = Field("object_path"), property_path = Field("property_path"), ok = false, error = errors.Report(text, results.Count) });
+                }
+                else
+                {
+                    succeeded++;
+                    results.Add(new { object_path = Field("object_path"), property_path = Field("property_path"), ok = true });
+                }
+            }
+            var report = JsonSerializer.Serialize(new
+            {
+                succeeded,
+                failed = results.Count - succeeded,
+                results,
+                note = "The editor's AkerMCP plugin predates set_properties: the edits were applied one by one, each its own undo step. " +
+                       "Update the plugin to make them one step on Unity and Stride.",
+            });
+            return succeeded == 0 ? ToolResult.Error(report) : ToolResult.Text(report);
+        }
+
+        private static int Succeeded(string reportJson)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(reportJson);
+                return doc.RootElement.TryGetProperty("succeeded", out var s) && s.TryGetInt32(out var n) ? n : -1;
+            }
+            catch (JsonException) { return -1; }
         }
 
         private async Task<ToolResult> HandleFocusWindow(JsonElement? args, CancellationToken ct)

@@ -6,15 +6,15 @@ namespace AkerMcp.Server
 {
     /// <summary>
     /// Which tools a session gets. Every tool definition rides in the client's
-    /// context on every turn, and forty-two of them cost about 9,000 tokens before
+    /// context on every turn, and forty-three of them cost about 9,000 tokens before
     /// the first call. Most sessions inspect, edit, run a script and look at the
     /// result; the authoring, playtest and build tools are for the sessions that
     /// need them. So the tools are layered:
     ///
     ///   core      inspect, edit, execute, screenshot, logs, compile          (14)
-    ///   standard  core plus scripts, scenes, play control, engine choice and
-    ///             the OS window tools that unblock a modal dialog     (27, default)
-    ///   full      everything: authoring, playtest, builds, UI driving        (42)
+    ///   standard  core plus batch edits, scripts, scenes, play control, engine
+    ///             choice and the OS window tools that unblock a modal dialog (28, default)
+    ///   full      everything: authoring, playtest, builds, UI driving        (43)
     ///
     /// Chosen with <c>--profile</c>, then the AKER_MCP_PROFILE variable, then the
     /// default. AKER_MCP_TOOLS_INCLUDE and AKER_MCP_TOOLS_EXCLUDE (comma-separated
@@ -34,7 +34,7 @@ namespace AkerMcp.Server
 
         public static readonly string[] Standard = Core.Concat(new[]
         {
-            "write_script", "new_scene", "open_scene", "save_scene",
+            "set_properties", "write_script", "new_scene", "open_scene", "save_scene",
             "enter_play", "exit_play", "get_play_state", "set_play_pause",
             "engine_status", "list_windows", "capture_window", "focus_window", "send_input",
         }).ToArray();

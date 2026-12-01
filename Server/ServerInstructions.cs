@@ -34,8 +34,7 @@ namespace AkerMcp.Server
             sb.Append("AkerMCP drives the running game editor (Unity, Godot or Stride); the engine answers " +
                       "on its main thread. Work in the order inspect, modify, verify: `inspect` a scene path " +
                       "('/Player') or a type name ('Rigidbody') before touching it, and never guess property or " +
-                      "component names. Change one property with `set_property`; do bulk or complex work in one " +
-                      "`execute` script. Then confirm with `get_property` or `inspect`, and with `take_screenshot` " +
+                      "component names. Change one property with `set_property`; do complex work in one `execute` script. Then confirm with `get_property` or `inspect`, and with `take_screenshot` " +
                       "when the change is visual (placement, materials, lighting, UI). " +
                       "Property paths are dot notation: transform properties need no prefix ('position', " +
                       "'localScale'), other components take a type prefix ('Rigidbody.mass'), nested paths work " +
@@ -45,6 +44,9 @@ namespace AkerMcp.Server
                       "`execute` runs C# through Roslyn: state does not persist between calls, always return a " +
                       "value, put `using` lines at the top, default timeout 5 s (`timeout_ms`). After writing or " +
                       "editing a script call `refresh_scripts`; its result includes the compile errors. ");
+            if (has.Contains("set_properties"))
+                sb.Append("Several properties, on one object or many, go in one `set_properties` call: one undo " +
+                          "step on Unity and Stride. ");
             if (has.Contains("enter_play"))
                 sb.Append("To check that a mechanic works, not only how it looks: `enter_play`, drive it, observe, `exit_play`. ");
             if (has.Contains("list_windows") && has.Contains("focus_window") && has.Contains("send_input"))
@@ -74,8 +76,8 @@ the answers as truth and your assumptions as guesses to be checked.
 1. Inspect first. Before modifying anything, `inspect` the object (a scene path such as
    `/Player`) or the type (`Rigidbody`) to see the components, properties and current
    values. Never guess a property or component name.
-2. Modify. `set_property` for a single change (undoable), `execute` for bulk or complex
-   work, `create` / `delete` / `call_method` for the obvious cases.
+2. Modify. `set_property` for a single change and `set_properties` for several (undoable
+   on Unity and Stride), `execute` for complex work, `create` / `delete` / `call_method` for the obvious cases.
 3. Verify. `get_property` or `inspect` again to confirm the change. `get_console_logs`
    when something looks wrong.
 4. Look, when it matters. For anything the user would see (placement, materials,
@@ -112,6 +114,7 @@ for a colour, `{""x"": 0, ""y"": 0, ""z"": 0, ""w"": 1}` for a quaternion.
 | Need | Tool |
 |---|---|
 | Change one property | `set_property` |
+| Change several properties, on one object or many | `set_properties` (one undo step on Unity and Stride) |
 | Read one value | `get_property` |
 | Find objects | `query` (name pattern, type, tag) |
 | Create one object | `create` |

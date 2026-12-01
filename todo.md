@@ -160,9 +160,10 @@ Not built:
   meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.
 - **Unity paths:** siblings with the same name, Prefab Mode, multi-scene and DontDestroyOnLoad.
   Each changes the path format the tools share, so it is one design for all engines.
-- **New tools from the plan** — `set_properties`, `search_assets`, `take_screenshot` with
-  `focus_object` — and an editor panel with an activity feed and a kill switch. Features, not
-  fixes; `execute` already batches.
+- **New tools from the plan** — `search_assets`, `take_screenshot` with `focus_object` — and an
+  editor panel with an activity feed and a kill switch. Features, not fixes. (`set_properties` is built:
+  one undo step on Unity, checked in a 6000.6 editor; on Stride an outer Quantum transaction, compiled
+  against Game Studio, not yet run there; Godot records no `set_property` undo yet.)
 - **ImageSharp stays on 3.1.12.** 3.2.0 fixes six advisories but adds a build-time Six Labors
   licence-key check, which is a licensing decision. Decoding is restricted to PNG and JPEG, so the
   TIFF ones are unreachable; the ICC one needs `IccProfile.Entries`, which nothing reads.

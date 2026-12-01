@@ -50,6 +50,7 @@ public static class AkerMcpEditorChecks
             // Each on its own: one that throws is a failure, and the rest still run.
             Section(EachRequestIsOneUndoStep);
             Section(AReadDuringAUserDragDoesNotSplitIt);
+            Section(ABatchOfEditsIsOneStep);
             Section(SelectIsAStepOfItsOwn);
             Section(GameObjectPropertiesUndo);
             Section(ScriptFieldsAreRecorded);
@@ -119,6 +120,31 @@ public static class AkerMcpEditorChecks
 
         Undo.PerformUndo();
         Check(t.position == Vector3.zero, "a read landing in the middle of a user's drag leaves the drag one Ctrl+Z step");
+    }
+
+    /// <summary>
+    /// set_properties applies its edits in one main-thread action: on Unity that is one undo group, so one Ctrl+Z takes
+    /// back edits on several objects together.
+    /// </summary>
+    private static void ABatchOfEditsIsOneStep()
+    {
+        var graph = new UnitySceneGraph();
+        Request(() => graph.CreateNode("Cube", "BatchA", null));
+        Request(() => graph.CreateNode("Cube", "BatchB", null));
+        Request(() =>
+        {
+            Node("/BatchA").SetProperty("position", new Vector3(5, 0, 0));
+            Node("/BatchB").SetProperty("localScale", new Vector3(3, 3, 3));
+            Node("/BatchB").SetProperty("name", "BatchB2");
+        });
+        var a = GameObject.Find("BatchA");
+        var b = GameObject.Find("BatchB2");
+        Check(a != null && b != null && a.transform.position.x == 5f && b.transform.localScale.x == 3f, "(setup) the batch applied");
+
+        Undo.PerformUndo();
+        Check(a != null && b != null && a.transform.position == Vector3.zero && b.transform.localScale == Vector3.one && b.name == "BatchB",
+            "one Ctrl+Z takes back every edit of a batch, on both objects");
+        Check(GameObject.Find("BatchA") != null, "... and only the batch: the objects created before it stay");
     }
 
     /// <summary>Unity records a selection change in Undo: select is its own step, not part of the edit before it.</summary>

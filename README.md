@@ -24,7 +24,7 @@ AkerMCP is an MCP server that runs on your machine, next to the editor, and lets
 ## Why AkerMCP?
 
 - **Real debugging, not just spawning cubes.** `execute` compiles and runs any C# against the live editor, with `using` lines and type declarations hoisted, so a helper class or a MonoBehaviour is written and attached in one call. `take_screenshot` shows the result with the editor's gizmos. `playtest` drives input and evaluates C# assertions at exact moments on the timeline, all inside one call, which is the only way to catch a transient as short as the top of a jump arc.
-- **Generic tools, not one per operation.** Forty-two tools built on reflection and Roslyn instead of a hand-written tool per engine API, layered so the model pays only for what it uses: `core` (14 tools, about 2,300 tokens of definitions), `standard` (27, the default), `full` (42, with sprite and audio authoring, `playtest`, builds and `ui_action`).
+- **Generic tools, not one per operation.** Forty-three tools built on reflection and Roslyn instead of a hand-written tool per engine API, layered so the model pays only for what it uses: `core` (14 tools, about 2,300 tokens of definitions), `standard` (28, the default), `full` (43, with sprite and audio authoring, `playtest`, builds and `ui_action`).
 - **One tool set, three engines.** The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here what you learn driving Unity works unchanged in Godot and in Stride Game Studio, which those servers do not cover.
 - **Placeholder art and audio, made on your machine.** `create_sprite` turns a JSON shape spec into a PNG sprite, `create_sound` is a full sfxr voice and `create_music` a tracker over it, or over sampled instruments (MIT FluidR3). No cloud service, no account. **[▶ Listen to what it generates](https://lorenzo-cambiaghi.github.io/AkerMCP/audio-samples.html)**.
 - **Set up in one click.** In Unity, **Window → AkerMcp → Connect** installs the server and connects your AI client, with no Node.js, no .NET and no JSON to edit. From any terminal, `setup` does the same for every AI client it finds.
@@ -104,7 +104,7 @@ With more than one editor open, ask the AI to call `engine_status` and pin one b
 | Guide | What's inside |
 |---|---|
 | **[Installing and connecting](docs/setup.md)** | Every setup step per engine (Godot `.csproj`, Stride Launcher and from-source), the Unity window, `setup`/`doctor`, manual client configs, updating |
-| **[MCP tools and resources](docs/tools.md)** | All 42 tools and the three profiles, `execute`, the runtime loop and `playtest`, `ui_action` and editor consent, how screenshots work, macOS permissions, property paths |
+| **[MCP tools and resources](docs/tools.md)** | All 43 tools and the three profiles, `execute`, the runtime loop and `playtest`, `ui_action` and editor consent, how screenshots work, macOS permissions, property paths |
 | **[Sprites, sound and music](docs/audio-and-sprites.md)** | Why AkerMCP makes its own placeholder assets, the SoundFont licence choice, a level theme in one call |
 | **[How it works](docs/architecture.md)** | Under the hood, the type system, an example session, the architecture, writing an adapter for another engine, how the model learns the tools |
 | **[Two sessions, as they happened](docs/case-studies.md)** | The GPU bug above in full, and a Shader Graph built and proven by the model |

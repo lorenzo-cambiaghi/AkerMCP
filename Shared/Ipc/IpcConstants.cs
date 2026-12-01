@@ -35,6 +35,11 @@ namespace AkerMcp.Shared.Ipc
             public const string Inspect = "inspect";
             public const string GetProperty = "get_property";
             public const string SetProperty = "set_property";
+            /// <summary>Several set_property edits in one main-thread action and one undo step. Added within protocol 1.7: an older plugin answers "Unknown method" and the server applies the edits one by one.</summary>
+            public const string SetProperties = "set_properties";
+
+            /// <summary>The most edits one set_properties call takes; the server refuses more before sending anything.</summary>
+            public const int MaxBatchEdits = 64;
             public const string CallMethod = "call_method";
             public const string Query = "query";
             public const string Create = "create";

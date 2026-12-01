@@ -4,6 +4,8 @@ using System.Collections.Generic;
 using System.Text.RegularExpressions;
 using AkerMcp.Shared.Abstraction;
 using Stride.Core.Assets.Editor.ViewModel;
+using Stride.Core.Presentation.Services;
+using Stride.Core.Transactions;
 using Stride.Engine;
 
 namespace AkerMcp.StrideAdapter
@@ -18,7 +20,7 @@ namespace AkerMcp.StrideAdapter
     /// when set it yields the scene's root entities, otherwise the hierarchy is
     /// empty (the IPC server, ping and capabilities still work end-to-end).
     /// </summary>
-    public sealed class StrideSceneGraph : ISceneGraph
+    public sealed class StrideSceneGraph : ISceneGraph, IUndoBatch
     {
         /// <summary>Set by the editor-game bridge once the live scene is reachable.</summary>
         public static Func<IEnumerable<Entity>>? RootEntitiesProvider;
@@ -26,6 +28,36 @@ namespace AkerMcp.StrideAdapter
         private readonly SessionViewModel _session;
 
         public StrideSceneGraph(SessionViewModel session) => _session = session;
+
+        /// <summary>
+        /// One outer Quantum transaction for set_properties: each edit's own transaction (StrideSceneBridge) completes
+        /// inside it and becomes one of its operations (TransactionStack.CompleteTransaction), so the batch is one undo step.
+        /// </summary>
+        public IDisposable BeginUndoBatch(string name)
+        {
+            var undo = _session.ServiceProvider.Get<IUndoRedoService>();
+            return new UndoBatch(undo, undo.CreateTransaction(), name);
+        }
+
+        private sealed class UndoBatch : IDisposable
+        {
+            private readonly IUndoRedoService _undo;
+            private readonly ITransaction _transaction;
+            private readonly string _name;
+
+            public UndoBatch(IUndoRedoService undo, ITransaction transaction, string name)
+            {
+                _undo = undo;
+                _transaction = transaction;
+                _name = name;
+            }
+
+            public void Dispose()
+            {
+                _undo.SetName(_transaction, _name);
+                _transaction.Dispose();
+            }
+        }
 
         private static IEnumerable<Entity> RootEntities()
             => RootEntitiesProvider?.Invoke() ?? Array.Empty<Entity>();
