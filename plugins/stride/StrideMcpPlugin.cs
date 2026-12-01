@@ -34,7 +34,20 @@ namespace AkerMcp.StrideAdapter
             // dispatcher so scene access marshals back onto the editor thread, then
             // bring up the named-pipe server that the AkerMcp server connects to.
             _engine?.Shutdown();
-            _engine = new StrideEnginePlugin(session, Dispatcher.CurrentDispatcher);
+            _session = session;
+            StartEngine();
+            // AkerMCP > AI clients in Game Studio's menu: status, Start/Stop and Connect for each AI client.
+            StrideConnectMenu.Install(() => _engine, StartEngine);
+        }
+
+        private SessionViewModel? _session;
+
+        // Also the window's Start: a plugin stopped there is a new one, as after a project is reopened.
+        private void StartEngine()
+        {
+            if (_session == null) return;
+            _engine?.Shutdown();
+            _engine = new StrideEnginePlugin(_session, Dispatcher.CurrentDispatcher) { EnableExecuteTool = StrideSettings.Load().AllowExecute };
             _engine.Start();
         }
     }

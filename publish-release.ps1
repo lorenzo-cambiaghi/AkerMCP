@@ -88,6 +88,10 @@ $unityWin = Get-Content "$repoRoot\plugins\unity\Editor\McpEditorWindow.cs" -Raw
 if ($unityWin -notmatch "PluginVersion\s*=\s*`"$([regex]::Escape($bare))`"") {
     throw "plugins/unity/Editor/McpEditorWindow.cs does not declare PluginVersion = `"$bare`"."
 }
+$strideWin = Get-Content "$repoRoot\plugins\stride\StrideConnectWindow.cs" -Raw
+if ($strideWin -notmatch "PluginVersion\s*=\s*`"$([regex]::Escape($bare))`"") {
+    throw "plugins/stride/StrideConnectWindow.cs does not declare PluginVersion = `"$bare`"."
+}
 
 $branch = git rev-parse --abbrev-ref HEAD
 if ($branch -ne "main") {

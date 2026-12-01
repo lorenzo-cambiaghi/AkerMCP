@@ -39,6 +39,9 @@ namespace AkerMcp.StrideAdapter
         /// Stops the pipe server and releases what the base class does not know about:
         /// the editor context's hook on Stride's static GlobalLogger.
         /// </summary>
+        /// <summary>The pipe this editor answers on, or null while stopped.</summary>
+        public string? CurrentPipeName => Config.PipeName;
+
         public void Shutdown()
         {
             Stop();

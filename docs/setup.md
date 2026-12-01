@@ -101,6 +101,10 @@ The adapter loads in-process via a drop-in loader patched into Game Studio itsel
 
 Either way, the standalone MCP server then discovers the Stride engine automatically, the same as Unity and Godot.
 
+Once a project is open, **AkerMCP > AI clients** in Game Studio's menu opens the counterpart of the Unity window and the Godot dock: whether the plugin runs and how many AI clients are connected, Start/Stop, and one button per AI client found on the computer (**Connect** downloads the server of the plugin's version if it is missing and writes the client's config, backed up first; **Update**, **Apply**, **Disconnect**). Under **Advanced**: whether the AI may run C# in Game Studio (`execute`), the tool profile Connect writes, the pipe and the server folder; the two choices are kept for this user in `stride-settings.json`, next to the server folder.
+
+`enter_play` builds the solution's Windows project and runs the game, as Game Studio's Play button does, and `exit_play` closes it; the game runs as a process of its own, so `send_input` and `capture_sequence` go to its window, and pause and step are not available.
+
 ### 2. MCP Server Setup
 
 **Connect** in Unity and `setup` in a terminal install the server for you; this step is for configuring a client by hand.

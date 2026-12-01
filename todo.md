@@ -171,9 +171,6 @@ the release, the zip unpacked by Unity's Mono, a config written and read back. W
 
 Not built:
 
-- **Stride has no Connect button.** It uses `AkerMcp.Server setup`; a Game Studio menu would reuse
-  `Shared/Setup` as the Unity window and the Godot dock do.
-
 ## `aker-mcp remote`: tested with a plug written for the test, and with three.js
 
 The bridge (`Server/Remote/`, protocol in `docs/remote.md`) runs end to end in the loopback suite: a plug written
@@ -365,7 +362,7 @@ the capture going the OS way, the temporary frame files left, the dock's button 
 - Not in scope: `sample_state` and `assert_state` evaluate in the editor, so on Godot they read the edited scene, not
   the running game; input still goes the OS-level way into the game's window.
 
-## Stride: play (December 2026)
+## Stride: play and the Connect window (December 2026)
 
 Seen working in a Game Studio built from source (4.3 dev), on a copy of a game made from Stride's template, by
 `tests/stride-play/e2e.mjs` (7 checks): `enter_play` builds the Windows project and runs the game, `get_play_state` reports
@@ -375,6 +372,12 @@ window, and with the game left running.
 
 - [ ] **Game Studio from the Launcher** (`install-stride-wrapper.ps1`) was not run; nor a game that takes long to close
       (ended with its tree after five seconds), nor one whose build fails.
+- **AkerMCP > AI clients**, an entry added to Game Studio's menu bar (the window's first `Menu`, found in its visual
+  tree: Game Studio has no menu API for a plugin), opens a WPF window drawing `ConnectPanel`. The e2e opens it from the
+  entry and presses Codex's Connect and Disconnect with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders (9 checks
+  in all); seen failing with no menu entry, the button unwired and the rows not redrawn.
+- [ ] **The window by eye and by hand**, in Game Studio's dark theme: built in code and pressed through `execute`, never
+      looked at or clicked. The download path of Connect was not run here either.
 
 ## After the November 2026 review: not built, and why
 
