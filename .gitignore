@@ -92,3 +92,6 @@ node_modules/
 
 # The C++ plug built in place (cmake -B plugs/cpp/build)
 plugs/cpp/build/
+
+# Python bytecode (the Blender plug)
+__pycache__/

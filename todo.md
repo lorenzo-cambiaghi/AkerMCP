@@ -256,6 +256,26 @@ as "1,5" and dropped every request holding a fraction.
 - [ ] **Not sabotaged**: an answer kept from a connection that has ended (it would land in the next one's
       handshake), a request dropped once the bridge has stopped waiting for it, the send timeout of a stalled bridge.
 
+### Blender (`plugs/blender`)
+
+Seen working on Windows with Blender 4.5.2, by `plugs/blender/test/e2e.mjs` (18 checks), in the background (`blender -b`,
+the test script's loop as the engine's frame) and with its window (`--gui`: the addon registered, its timer running the
+plug, the viewport captured): inspect with the modifiers, the material's Principled inputs and the methods; set_property
+on a vector, a component through an alias and a colour keeping its alpha; Blender's own refusal of a bad enum;
+`execute` in Python with its last expression returned, its print in the output, its error with the line, and a loop that
+never ends stopped at `timeout_ms` with Blender answering after it; the camera's render and the 3D viewport; `export_glb`
+into a game project's folder (a glTF file, its folders made); Python probes; the timeline stepped, played and put back;
+create under a parent and delete; selection; a line on Blender's stderr in `get_console_logs`.
+
+Each seen failing with its fix sabotaged: the kept channels, the execute deadline, the last expression returned, the
+stderr tee, the frame put back on exit, the camera in place of a viewport there is no window to draw.
+
+- [ ] **The addon by hand.** Installed from a zip, its preferences and its sidebar panel: registered by the test, never
+      clicked. Blender 4.2 (the oldest it declares) and 5.x not run.
+- [ ] **The first EEVEE render** compiles its shaders: 6 s here, alone; with another heavy process on the machine it ran
+      past the bridge's 20 s once, and the server fell back to an OS capture of a window there was not.
+- Not served: input, `create_sprite`/`create_sound`, scene files. A name with a `/` cannot be reached by path.
+
 ### After an outside review (December 2026)
 
 A review by another model (Gemini, through Antigravity) of the five commits above found 31 defects and as many small

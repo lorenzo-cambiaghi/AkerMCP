@@ -16,8 +16,9 @@ The plug is the only part written per engine, in the engine's own language. This
 > **Status.** The bridge and this protocol are tested end to end by the loopback suite, with a plug written
 > in C# that speaks the protocol as a JavaScript one would. The first plug for a real engine is three.js
 > ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome; the
-> second is C++ ([`plugs/cpp`](../plugs/cpp/README.md)), run end to end with a small engine of its own. All of it has
-> only run on Windows.
+> second is C++ ([`plugs/cpp`](../plugs/cpp/README.md)), run end to end with a small engine of its own; the third is
+> Blender ([`plugs/blender`](../plugs/blender/README.md)), run end to end in Blender 4.5 with and without its window. All
+> of it has only run on Windows.
 
 ## Running it
 
@@ -230,6 +231,13 @@ An engine written in C++ includes one header ([`plugs/cpp`](../plugs/cpp/README.
 frame on its main thread: the requests wait for it there, so the engine is never called from another thread. Without
 a scripting language its probes are `path` expressions, `/Player:position.y`, which `assert_state` and `playtest`
 compare like any other.
+
+## Blender: `plugs/blender`
+
+An addon in Python and the standard library ([`plugs/blender`](../plugs/blender/README.md)): the current scene's objects
+by their parent chain, their transform, modifiers, material and camera or light data as properties, `execute` and the
+probes in Python with `bpy`, the camera's render or the 3D viewport as screenshots, the timeline as play, and methods
+that export an object as GLB or FBX into a game project's folder. Requests run on Blender's main thread from a timer.
 
 ## Not bridged yet
 
