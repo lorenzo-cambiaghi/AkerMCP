@@ -59,6 +59,13 @@ not run inside an editor. First smoke test on each, in order of risk:
       scene manager refusing a save without a path and an open over unsaved changes.
 - [ ] **Godot: undo** for create, delete and placed sprites/sounds; `save_scene` through the
       editor (no more "newer on disk" prompt); importers writing an ext_resource, not inline data.
+- [ ] **Godot: `set_property` undo.** The Godot property a path lands in (`position` for `position.x`,
+      the material's `albedo_color` for `material.albedo_color`) is read before and after the write and
+      recorded with `AddDoProperty`/`AddUndoProperty`; `set_properties` gathers its edits into one action,
+      undone in reverse. The Inspector's group headers named like a property ("Material", "Texture",
+      "Transform") are skipped; an Array or Dictionary is copied before an element write; a resource's
+      change is committed by running it, so the editor saves it. A C# member a tool script does not export,
+      or an element of a list of resources, changes without a step. Compiled against 4.4, never run in its editor.
 - [ ] **Godot: execute.** The project assembly is loaded from memory (empty `Location`), so the
       old reference builder probably left out `ScriptGlobals` and execute could not compile at
       all. The new one reads it from `.godot/mono/temp/bin`; whether 4.4 loads the same way is
@@ -168,9 +175,6 @@ Not built:
   Game Studio menu would reuse `Shared/Setup` as the Unity window does.
 ## After the November 2026 review: not built, and why
 
-- **Godot `set_property` undo.** `EditorUndoRedoManager` takes (object, method): a Godot-bound
-  property goes through `AddDoProperty`/`AddUndoProperty`, a nested path through `set_indexed`,
-  a C#-only property needs a small `[Tool]` GodotObject that applies a captured setter.
 - **Godot engine log capture (4.5+).** A `Godot.Logger` subclass registered with `OS.AddLogger`,
   compiled under `GODOT4_5_OR_GREATER`; the sample is on 4.4, where the API does not exist.
 - **Godot runtime companion** (`EditorDebuggerPlugin`): pause/step via `scene:suspend_changed` and

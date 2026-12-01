@@ -8,8 +8,11 @@ using AkerMcp.Shared.Abstraction;
 
 namespace AkerMcp.GodotAdapter
 {
-    public class GodotSceneGraph : ISceneGraph
+    public class GodotSceneGraph : ISceneGraph, IUndoBatch
     {
+        /// <summary>set_properties as one step in the editor's history (see GodotUndoBatch).</summary>
+        public IDisposable BeginUndoBatch(string name) => GodotUndoBatch.Begin(name);
+
         // The currently edited scene's root node (null if no scene is open).
         private static Node? SceneRoot => EditorInterface.Singleton.GetEditedSceneRoot();
 

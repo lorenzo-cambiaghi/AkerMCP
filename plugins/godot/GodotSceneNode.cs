@@ -73,13 +73,123 @@ namespace AkerMcp.GodotAdapter
 
         public void SetProperty(string propertyPath, object? value)
         {
+            // The Godot property the write lands in, read before and after: that pair is the undo step. Found before
+            // writing, since a write can replace the object the path walks through. Finding it must not cost the write.
+            (GodotObject owner, StringName property)? undoTarget = null;
+            Variant before = default;
+            try
+            {
+                undoTarget = UndoTarget(propertyPath);
+                if (undoTarget is { } t) before = Snapshot(t.owner.Get(t.property));
+            }
+            catch (Exception ex)
+            {
+                undoTarget = null;
+                GD.PushWarning($"[AkerMcp] set_property {propertyPath}: no undo step, the property could not be read first ({ex.Message}).");
+            }
+
             if (propertyPath.Equals("name", StringComparison.OrdinalIgnoreCase))
             {
                 if (value != null) _node.Name = value.ToString() ?? string.Empty;
-                return;
+            }
+            else
+            {
+                _resolver.Set(_node, propertyPath, value);
             }
 
-            _resolver.Set(_node, propertyPath, value);
+            if (undoTarget is { } u) RecordUndo(u.owner, u.property, before, propertyPath);
+        }
+
+        /// <summary>
+        /// The object and Godot property that hold <paramref name="propertyPath"/>: "position.x" is the node's
+        /// position (a Vector2 is a value, so the whole of it is the step), "material.albedo_color" walks into the
+        /// material resource and is its albedo_color. Null when the path ends somewhere without a Godot property of
+        /// its own — a C# member a tool script does not export, or an element of a list of resources
+        /// ("materials[0].albedo_color") — which then changes without an undo step rather than with one that undoes
+        /// nothing.
+        /// </summary>
+        private (GodotObject owner, StringName property)? UndoTarget(string propertyPath)
+        {
+            GodotObject current = _node;
+            var segments = propertyPath.Split('.');
+            for (int i = 0; i < segments.Length; i++)
+            {
+                var segment = segments[i];
+                var bracket = segment.IndexOf('[');
+                var member = bracket >= 0 ? segment.Substring(0, bracket) : segment;
+                if (member.Length == 0) return null;
+                var property = GodotPropertyName(current, member);
+                if (property == null) return null;
+                bool last = i == segments.Length - 1;
+                // An element of an array or dictionary: the whole of it is the step, if nothing follows the element.
+                if (bracket >= 0) return last ? (current, property) : null;
+                if (last) return (current, property);
+                // A resource the path walks into is shared, not copied: its own property is the step.
+                if (current.Get(property).Obj is GodotObject next) current = next;
+                else return (current, property);
+            }
+            return null;
+        }
+
+        // The resolver takes C# names ("GlobalPosition", "UV1Scale"); Godot's are snake_case ("global_position",
+        // "uv1_scale"). The property list also holds the Inspector's group and category headers, some named like a
+        // property ("Material", "Texture", "Transform" come before material, texture, transform): those are skipped,
+        // and an exact name wins over one matched without case and underscores.
+        private static StringName? GodotPropertyName(GodotObject owner, string member)
+        {
+            const PropertyUsageFlags Headers = PropertyUsageFlags.Category | PropertyUsageFlags.Group | PropertyUsageFlags.Subgroup;
+            var wanted = Normalize(member);
+            string? loose = null;
+            foreach (var entry in owner.GetPropertyList())
+            {
+                if ((entry["usage"].As<PropertyUsageFlags>() & Headers) != 0) continue;
+                var name = entry["name"].AsString();
+                if (name == member) return new StringName(name);
+                if (loose == null && Normalize(name) == wanted) loose = name;
+            }
+            return loose != null ? new StringName(loose) : null;
+        }
+
+        private static string Normalize(string name) => name.Replace("_", "").ToLowerInvariant();
+
+        // A Godot Array or Dictionary is changed in place by an element write: what was read before would be the
+        // same storage as after. A copy keeps the old contents. Packed arrays and values are copies already.
+        private static Variant Snapshot(Variant value) => value.VariantType switch
+        {
+            Variant.Type.Array => Variant.From(value.AsGodotArray().Duplicate()),
+            Variant.Type.Dictionary => Variant.From(value.AsGodotDictionary().Duplicate()),
+            _ => value,
+        };
+
+        /// <summary>
+        /// Records the step, or hands it to an open set_properties batch. Already applied for a node's own property:
+        /// CommitAction(false). A resource's property is committed by running it (the same value again): only a
+        /// resource changed through UndoRedo is marked edited, and the editor saves only edited resources, so a
+        /// material changed without it was lost on save. A write that changed nothing records no step.
+        /// </summary>
+        private void RecordUndo(GodotObject owner, StringName property, Variant before, string propertyPath)
+        {
+            Variant after;
+            try { after = Snapshot(owner.Get(property)); }
+            catch (Exception ex)
+            {
+                GD.PushWarning($"[AkerMcp] set_property {propertyPath}: the value is set, but no undo step was recorded ({ex.Message}).");
+                return;
+            }
+            if (SameValue(before, after)) return;
+            if (GodotUndoBatch.Open is { } batch)
+            {
+                batch.Add(owner, property, before, after, _node);
+                return;
+            }
+            GodotUndoBatch.Commit($"MCP: Set {propertyPath}", new[] { (owner, property, before, after, _node) });
+        }
+
+        internal static bool SameValue(Variant a, Variant b)
+        {
+            if (a.VariantType != b.VariantType) return false;
+            if (a.VariantType == Variant.Type.Object) return ReferenceEquals(a.Obj, b.Obj);
+            return GD.VarToStr(a) == GD.VarToStr(b);
         }
 
         private static readonly AkerMcp.Shared.Reflection.MethodInvoker Invoker = new();
