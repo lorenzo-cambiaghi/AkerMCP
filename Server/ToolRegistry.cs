@@ -547,20 +547,23 @@ namespace AkerMcp.Server
             return dflt;
         }
 
-        private void Register(string name, string description, JsonElement inputSchema,
-            Func<JsonElement?, CancellationToken, Task<ToolResult>> handler,
-            ToolAnnotations? annotations = null)
+        /// <summary>
+        /// A tool, by its name: its description comes from <see cref="ToolDocs"/> and its hints from
+        /// <see cref="ToolAnnotationTable"/>, the two places they are decided (and read side by side, for what they cost
+        /// in context and what they risk). Each registration used to repeat its name for the description, and 23 of them
+        /// passed hints the table then overrode.
+        /// </summary>
+        private void Register(string name, JsonElement inputSchema,
+            Func<JsonElement?, CancellationToken, Task<ToolResult>> handler)
         {
             _tools[name] = new RegisteredTool
             {
                 Definition = new ToolDefinition
                 {
                     Name = name,
-                    Description = description,
+                    Description = ToolDocs.Describe(name),
                     InputSchema = StripSchemaTitles(inputSchema),
-                    // The table is the one place the four hints are decided; the
-                    // per-call argument only covers a tool the table does not know.
-                    Annotations = ToolAnnotationTable.For(name, annotations)
+                    Annotations = ToolAnnotationTable.For(name)
                 },
                 Handler = handler
             };

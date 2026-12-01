@@ -15,22 +15,20 @@ namespace AkerMcp.Server
     {
         private void RegisterWindowsTools()
         {
-            Register("engine_status", ToolDocs.Describe("engine_status"),
+            Register("engine_status",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
                         ""engine"": { ""type"": ""string"", ""description"": ""Pin by engine ('unity'), pid or project name. Empty string unpins; omit to only report."" }
                     }
                 }"),
-                HandleEngineStatus,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleEngineStatus);
 
-            Register("list_windows", ToolDocs.Describe("list_windows"),
+            Register("list_windows",
                 ParseSchema(@"{ ""type"": ""object"", ""properties"": {} }"),
-                HandleListWindows,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleListWindows);
 
-            Register("capture_window", ToolDocs.Describe("capture_window"),
+            Register("capture_window",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -38,10 +36,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""title""]
                 }"),
-                HandleCaptureWindow,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleCaptureWindow);
 
-            Register("focus_window", ToolDocs.Describe("focus_window"),
+            Register("focus_window",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -51,7 +48,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleFocusWindow);
 
-            Register("ui_action", ToolDocs.Describe("ui_action"),
+            Register("ui_action",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {

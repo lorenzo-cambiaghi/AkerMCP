@@ -17,15 +17,15 @@ namespace AkerMcp.Server
         {
             // ---- Runtime loop: run the game, observe it, drive it ----
 
-            Register("enter_play", ToolDocs.Describe("enter_play"),
+            Register("enter_play",
                 ParseSchema(@"{ ""type"": ""object"", ""properties"": {} }"),
                 HandleEnterPlay);
 
-            Register("exit_play", ToolDocs.Describe("exit_play"),
+            Register("exit_play",
                 ParseSchema(@"{ ""type"": ""object"", ""properties"": {} }"),
                 HandleExitPlay);
 
-            Register("set_play_pause", ToolDocs.Describe("set_play_pause"),
+            Register("set_play_pause",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -34,7 +34,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleSetPlayPause);
 
-            Register("play_step", ToolDocs.Describe("play_step"),
+            Register("play_step",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -43,10 +43,9 @@ namespace AkerMcp.Server
                 }"),
                 HandlePlayStep);
 
-            Register("get_play_state", ToolDocs.Describe("get_play_state"),
+            Register("get_play_state",
                 ParseSchema(@"{ ""type"": ""object"", ""properties"": {} }"),
-                HandleGetPlayState,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleGetPlayState);
         }
 
         // enter_play / exit_play can trigger a domain reload (Unity) that drops the IPC

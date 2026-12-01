@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterSceneTools()
         {
-            Register("inspect", ToolDocs.Describe("inspect"),
+            Register("inspect",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -26,10 +26,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""target""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall("inspect", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("inspect", args, ct));
 
-            Register("get_property", ToolDocs.Describe("get_property"),
+            Register("get_property",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -38,10 +37,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""object_path"", ""property_path""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall("get_property", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("get_property", args, ct));
 
-            Register("set_property", ToolDocs.Describe("set_property"),
+            Register("set_property",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -53,7 +51,7 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall("set_property", args, ct));
 
-            Register("set_properties", ToolDocs.Describe("set_properties"),
+            Register("set_properties",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -75,7 +73,7 @@ namespace AkerMcp.Server
                 }"),
                 SetProperties);
 
-            Register("search_assets", ToolDocs.Describe("search_assets"),
+            Register("search_assets",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -90,10 +88,9 @@ namespace AkerMcp.Server
                     return IsUnknownMethod(result, IpcConstants.Methods.SearchAssets)
                         ? ToolResult.Error("The editor's AkerMCP plugin predates search_assets: update the plugin, or find assets with an execute script.")
                         : result;
-                },
-                new ToolAnnotations { ReadOnlyHint = true });
+                });
 
-            Register("call_method", ToolDocs.Describe("call_method"),
+            Register("call_method",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -105,7 +102,7 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall("call_method", args, ct));
 
-            Register("query", ToolDocs.Describe("query"),
+            Register("query",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -117,10 +114,9 @@ namespace AkerMcp.Server
                         ""max_results"": { ""type"": ""integer"", ""description"": ""Max results (default 50)"" }
                     }
                 }"),
-                (args, ct) => _engine.ForwardToolCall("query", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("query", args, ct));
 
-            Register("create", ToolDocs.Describe("create"),
+            Register("create",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -133,7 +129,7 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall("create", args, ct));
 
-            Register("delete", ToolDocs.Describe("delete"),
+            Register("delete",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -142,8 +138,7 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""object_path""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall("delete", args, ct),
-                new ToolAnnotations { DestructiveHint = true });
+                (args, ct) => _engine.ForwardToolCall("delete", args, ct));
         }
 
         /// <summary>

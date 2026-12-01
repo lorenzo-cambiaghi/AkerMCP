@@ -347,14 +347,16 @@ engine. They go out in `initialize` and `tools/list`, before any engine has conn
   The choice is the project's, not the code's: kept on 3.1.12 until it is made.
 - **An `osx-arm64` server build.** A cross-published arm64 apphost is unsigned and macOS kills it;
   it needs a check on the Mac (`codesign -v`) before it is worth shipping.
-- **A tool's metadata in one place.** `ToolRegistry` is split by domain (`ToolRegistry.<Domain>.cs`: its
-  registrations and handlers), but a tool's description, hints and profile still live in `ToolDocs`,
-  `ToolAnnotationTable` and `ToolProfiles`, which the loopback checks against each other. Moving them next
-  to the registration is the rest of that ticket. `IpcRequestHandler` is split the same way
-  (`IpcRequestHandler.<Domain>.cs`), by the same Roslyn pass.
 
 ## Known limits, decided rather than pending
 
+- **A tool's description, hints and profile stay in three tables** (`ToolDocs`, `ToolAnnotationTable`,
+  `ToolProfiles`), not next to each registration. Each is read whole on purpose: every description for what it
+  costs in context, every hint for what it lets a client approve, every profile for what a session loads. A
+  registration names its tool once (`Register("inspect", schema, handler)`) and takes the rest from the tables;
+  a tool missing from the descriptions or the hints stops the server at start, and a loopback check keeps the
+  tables equal to the registered set. `ToolRegistry` and `IpcRequestHandler` are each split by domain
+  (`<Class>.<Domain>.cs`), by a Roslyn pass that moved every line verbatim.
 Listed so nobody spends an afternoon rediscovering them as bugs.
 
 - **`execute`'s Roslyn stays in each adapter.** What the three executors share without Roslyn is in

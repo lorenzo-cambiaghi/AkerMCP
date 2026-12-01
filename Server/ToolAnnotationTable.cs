@@ -1,3 +1,4 @@
+using System;
 using System.Collections.Generic;
 using AkerMcp.Shared.Protocol;
 
@@ -93,10 +94,12 @@ namespace AkerMcp.Server
         public static IReadOnlyCollection<string> Names => Table.Keys;
 
         /// <summary>
-        /// The annotations for <paramref name="name"/>: the table wins, so a tool cannot ship a
-        /// half-declared hint; an unknown name falls back to what the caller passed, or null.
+        /// The annotations for <paramref name="name"/>, all four of them, so a tool cannot ship a half-declared hint. A
+        /// tool the table does not know is refused at registration, as one ToolDocs does not describe is: the server
+        /// does not start, rather than send a tool with no hints, which a client reads as destructive.
         /// </summary>
-        public static ToolAnnotations? For(string name, ToolAnnotations? fallback)
-            => Table.TryGetValue(name, out var a) ? a : fallback;
+        public static ToolAnnotations For(string name)
+            => Table.TryGetValue(name, out var a) ? a
+                : throw new InvalidOperationException($"Tool '{name}' has no hints in ToolAnnotationTable.");
     }
 }

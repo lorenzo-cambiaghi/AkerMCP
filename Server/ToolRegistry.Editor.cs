@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterEditorTools()
         {
-            Register("refresh_scripts", ToolDocs.Describe("refresh_scripts"),
+            Register("refresh_scripts",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -24,17 +24,16 @@ namespace AkerMcp.Server
                 }"),
                 HandleRefreshScripts);
 
-            Register("get_compile_errors", ToolDocs.Describe("get_compile_errors"),
+            Register("get_compile_errors",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
                         ""errors_only"": { ""type"": ""boolean"", ""description"": ""Only return errors, skip warnings (default: false)"" }
                     }
                 }"),
-                (args, ct) => _engine.ForwardToolCall("get_compile_errors", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("get_compile_errors", args, ct));
 
-            Register("get_console_logs", ToolDocs.Describe("get_console_logs"),
+            Register("get_console_logs",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -43,10 +42,9 @@ namespace AkerMcp.Server
                         ""search"": { ""type"": ""string"", ""description"": ""Filter messages containing this text"" }
                     }
                 }"),
-                (args, ct) => _engine.ForwardToolCall("get_console_logs", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("get_console_logs", args, ct));
 
-            Register("select", ToolDocs.Describe("select"),
+            Register("select",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -56,15 +54,14 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall("select_object", args, ct));
 
-            Register("get_selection", ToolDocs.Describe("get_selection"),
+            Register("get_selection",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {}
                 }"),
-                (args, ct) => _engine.ForwardToolCall("get_selection", args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall("get_selection", args, ct));
 
-            Register("execute", ToolDocs.Describe("execute"),
+            Register("execute",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -74,8 +71,7 @@ namespace AkerMcp.Server
                     ""required"": [""code""]
                 }"),
                 // The deadline follows the script's own timeout_ms: with the fixed default a longer script was cut at 30 s.
-                (args, ct) => _engine.ForwardToolCall("execute", args, ct, _engine.RequestTimeoutFor(args)),
-                new ToolAnnotations { DestructiveHint = true });
+                (args, ct) => _engine.ForwardToolCall("execute", args, ct, _engine.RequestTimeoutFor(args)));
         }
 
         private async Task<ToolResult> HandleRefreshScripts(JsonElement? args, CancellationToken ct)

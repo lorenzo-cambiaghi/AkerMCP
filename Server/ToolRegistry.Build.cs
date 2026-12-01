@@ -15,12 +15,11 @@ namespace AkerMcp.Server
     {
         private void RegisterBuildTools()
         {
-            Register("list_platforms", ToolDocs.Describe("list_platforms"),
+            Register("list_platforms",
                 ParseSchema(@"{ ""type"": ""object"", ""properties"": {} }"),
-                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.ListPlatforms, args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.ListPlatforms, args, ct));
 
-            Register("get_platform_settings", ToolDocs.Describe("get_platform_settings"),
+            Register("get_platform_settings",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -28,10 +27,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""platform""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.GetPlatformSettings, args, ct),
-                new ToolAnnotations { ReadOnlyHint = true });
+                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.GetPlatformSettings, args, ct));
 
-            Register("set_platform_settings", ToolDocs.Describe("set_platform_settings"),
+            Register("set_platform_settings",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -42,7 +40,7 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.SetPlatformSettings, args, ct));
 
-            Register("switch_build_target", ToolDocs.Describe("switch_build_target"),
+            Register("switch_build_target",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -50,10 +48,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""platform""]
                 }"),
-                HandleSwitchBuildTarget,
-                new ToolAnnotations { DestructiveHint = true });
+                HandleSwitchBuildTarget);
 
-            Register("build_player", ToolDocs.Describe("build_player"),
+            Register("build_player",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -64,8 +61,7 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""platform"", ""output_path""]
                 }"),
-                HandleBuildPlayer,
-                new ToolAnnotations { DestructiveHint = true });
+                HandleBuildPlayer);
         }
 
         private async Task<ToolResult> HandleSwitchBuildTarget(JsonElement? args, CancellationToken ct)

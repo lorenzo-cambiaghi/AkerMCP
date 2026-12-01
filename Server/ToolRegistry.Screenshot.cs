@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterScreenshotTools()
         {
-            Register("take_screenshot", ToolDocs.Describe("take_screenshot"),
+            Register("take_screenshot",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -27,8 +27,7 @@ namespace AkerMcp.Server
                         ""focus_object"": { ""type"": ""string"", ""description"": ""Scene path to frame in the Scene view for this capture"" }
                     }
                 }"),
-                HandleTakeScreenshot,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleTakeScreenshot);
         }
 
         private async Task<ToolResult> HandleTakeScreenshot(JsonElement? args, CancellationToken ct)

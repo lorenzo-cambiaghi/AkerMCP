@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterAuthoringTools()
         {
-            Register("create_sprite", ToolDocs.Describe("create_sprite"),
+            Register("create_sprite",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -33,7 +33,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleCreateSprite);
 
-            Register("create_sound", ToolDocs.Describe("create_sound"),
+            Register("create_sound",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -72,7 +72,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleCreateSound);
 
-            Register("create_music", ToolDocs.Describe("create_music"),
+            Register("create_music",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -115,7 +115,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleCreateMusic);
 
-            Register("add_primitive", ToolDocs.Describe("add_primitive"),
+            Register("add_primitive",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {

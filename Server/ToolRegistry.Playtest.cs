@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterPlaytestTools()
         {
-            Register("capture_sequence", ToolDocs.Describe("capture_sequence"),
+            Register("capture_sequence",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -25,10 +25,9 @@ namespace AkerMcp.Server
                         ""window_title"": { ""type"": ""string"", ""description"": ""Capture this OS window (title substring) each frame — for a separate-window game"" }
                     }
                 }"),
-                HandleCaptureSequence,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleCaptureSequence);
 
-            Register("send_input", ToolDocs.Describe("send_input"),
+            Register("send_input",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -60,7 +59,7 @@ namespace AkerMcp.Server
                 }"),
                 HandleSendInput);
 
-            Register("sample_state", ToolDocs.Describe("sample_state"),
+            Register("sample_state",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -69,10 +68,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""probes""]
                 }"),
-                HandleSampleState,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleSampleState);
 
-            Register("assert_state", ToolDocs.Describe("assert_state"),
+            Register("assert_state",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -95,10 +93,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""assertions""]
                 }"),
-                HandleAssertState,
-                new ToolAnnotations { ReadOnlyHint = true });
+                HandleAssertState);
 
-            Register("playtest", ToolDocs.Describe("playtest"),
+            Register("playtest",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {

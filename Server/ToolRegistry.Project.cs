@@ -15,7 +15,7 @@ namespace AkerMcp.Server
     {
         private void RegisterProjectTools()
         {
-            Register("new_scene", ToolDocs.Describe("new_scene"),
+            Register("new_scene",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -23,10 +23,9 @@ namespace AkerMcp.Server
                         ""save_path"": { ""type"": ""string"", ""description"": ""Optional engine asset path to save the new scene"" }
                     }
                 }"),
-                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.NewScene, args, ct),
-                new ToolAnnotations { DestructiveHint = true });
+                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.NewScene, args, ct));
 
-            Register("open_scene", ToolDocs.Describe("open_scene"),
+            Register("open_scene",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -34,10 +33,9 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""path""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.OpenScene, args, ct),
-                new ToolAnnotations { DestructiveHint = true });
+                (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.OpenScene, args, ct));
 
-            Register("save_scene", ToolDocs.Describe("save_scene"),
+            Register("save_scene",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
@@ -46,7 +44,7 @@ namespace AkerMcp.Server
                 }"),
                 (args, ct) => _engine.ForwardToolCall(IpcConstants.Methods.SaveScene, args, ct));
 
-            Register("write_script", ToolDocs.Describe("write_script"),
+            Register("write_script",
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
