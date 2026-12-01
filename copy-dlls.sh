@@ -31,6 +31,11 @@ dotnet build -c Release --nologo
 echo "Publishing dependencies..."
 dotnet publish Shared/AkerMcp.Shared.csproj -c Release -o .publish --nologo
 
+# Which commit the DLLs come from, and the Shared/Client files that differed from it: upm-branch.ps1
+# refuses to publish DLLs built from other sources than the release it packages.
+git rev-parse HEAD > .publish/build-commit.txt 2>/dev/null || true
+git status --porcelain -- Shared Client >> .publish/build-commit.txt 2>/dev/null || true
+
 echo "Copying DLLs to $DEST..."
 cp .publish/AkerMcp.Shared.dll                        "$DEST/"
 cp Client/bin/Release/netstandard2.1/AkerMcp.Client.dll "$DEST/"

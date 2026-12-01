@@ -438,7 +438,9 @@ namespace AkerMcp.Unity.Editor
                 using (new EditorGUI.DisabledScope(_importingUpdate))
                 {
                     if (IsInstalledAsPackage())
-                        EditorGUILayout.LabelField("Update it from Window > Package Manager.", EditorStyles.miniLabel);
+                        EditorGUILayout.LabelField(new GUIContent($"Installed through the Package Manager: install #upm-{_updateTag} there.",
+                            "Window > Package Manager > + > Install package from git URL, with the URL ending in #upm-" + _updateTag +
+                            " (or #upm). A package installed from a folder is updated by replacing that folder."), EditorStyles.miniLabel);
                     else if (GUILayout.Button(new GUIContent(_importingUpdate ? "Downloading..." : $"Update to {_updateTag}",
                                  "Download AkerMCP.unitypackage of that release and import it over this one."), GUILayout.Width(130)))
                         DownloadAndImportPlugin(_updateTag);

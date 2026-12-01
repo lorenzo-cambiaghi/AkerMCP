@@ -95,6 +95,22 @@ Not covered yet:
       is the same operation, but it has only been driven from the checks.
 - [ ] **Play Mode.** `set_property` records undo there too, and it only marks assets changed.
 
+## The `upm` branch: tried against a local remote, not yet published
+
+`upm-branch.ps1` builds the package a git URL installs (`plugins/unity` at the released commit, plus the
+editor DLLs that are not in git), and `publish-release.ps1` publishes it after the assets unless `-SkipUpm`.
+Tried with a local bare repository as the remote: a fresh 6000.6.5 project installed
+`git+file:///…/upm-remote.git#upm-v1.7.0` and compiled AkerMcp and AkerMcp.Editor with no error and no
+missing-meta warning. A second version pushed to the same remote moved `upm` forward, and the
+project following `#upm` picked it up. Pushing again a version already there changes nothing.
+
+- [ ] **The first real release with it** (v1.7.1): the URL on GitHub, from a project that has never
+      seen the plugin, and updating a `#upm` install from the Package Manager.
+
+Cost, decided for now: `upm` lives in this repository, so every clone and every plain `git fetch`
+downloads it too, about 11 MB of DLLs, growing when Roslyn or Shared change. A separate repository
+(AkerMCP-upm) would spare contributors that, at the price of a second repository to publish to.
+
 ## Setup and updates (v1.7.0): what was seen working, and what was not
 
 `Shared/Setup` (client catalog, config patcher, installed server, entry classification) is shared by
@@ -126,10 +142,6 @@ Not built:
   must skip every version some client config still names, which the npm launcher cannot see.
 - **Godot and Stride have no Connect button.** They use `AkerMcp.Server setup`; a Godot dock or a
   Game Studio menu would reuse `Shared/Setup` as the Unity window does.
-- **Install from a Unity Package Manager git URL.** `plugins/unity/package.json` makes the folder a
-  package, but the DLLs under `Editor/Plugins` are not in git, so a git-URL install does not
-  compile. It needs a `upm` branch (or tag) with the DLLs, made by the release script.
-
 ## After the November 2026 review: not built, and why
 
 - **Godot `set_property` undo.** `EditorUndoRedoManager` takes (object, method): a Godot-bound

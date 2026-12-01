@@ -21,6 +21,16 @@ Two steps: **(1)** install the adapter for your engine, Unity, Godot or Stride (
 
    ![Window > AkerMcp after Connect: Claude Code connected, the other AI clients one click away](images/AkerMcpView.png)
 
+**Or from a git URL, through the Package Manager.** From v1.7.1, every release also publishes the plugin as a Unity package on the `upm` branch, with its DLLs. In **Window → Package Manager → + → Install package from git URL…** enter:
+
+```
+https://github.com/lorenzo-cambiaghi/AkerMCP.git#upm
+```
+
+That URL follows every release. To stay on one release, add its tag instead, e.g. `…AkerMCP.git#upm-v1.7.1`. To update, install the git URL again from the same **+** menu, ending in the new tag (or in `#upm`): Unity replaces the installed one. **Check for updates** in the AkerMcp window names the tag. Then click **Update** next to each AI client, as after any plugin update.
+
+Unity needs `git` on the PATH for git URLs. Install either the `.unitypackage` or the git URL in a project, not both. A package from a git URL cannot be edited, so if Unity reports *multiple precompiled assemblies with the same name*, because another package ships one of the plugin's DLLs (System.Text.Json, System.Memory…), use the `.unitypackage` instead, where the duplicate can be removed.
+
 ### 1b. Godot Setup
 
 AkerMCP ships a **Godot 4.x (.NET/C#) adapter** with the **same full toolset** as Unity. Because a Godot project is a real `.csproj`, there are no DLLs to copy: references and the Roslyn engine come via NuGet/ProjectReference.

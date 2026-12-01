@@ -9,9 +9,13 @@
 #   .\publish-release.ps1 -Version v1.1.0 -Notes "Custom release notes"
 #   .\publish-release.ps1 -Version v1.1.0 -SkipBuild    # reuse existing Build/ output
 #   .\publish-release.ps1 -Version v1.1.0 -DryRun      # everything except tag/release/upload
+#   .\publish-release.ps1 -Version v1.1.0 -SkipUpm     # without the Unity Package Manager branch
 #   .\publish-release.ps1 -Version v1.1.0 -Resume -SkipBuild
 #       # a run that stopped after pushing the tag: creates (or finds) the release and uploads
-#       # what is missing; only publish-release.ps1 may have changed since the tag
+#       # what is missing; only the release scripts may have changed since the tag
+#
+# Unless -SkipUpm, the `upm` branch and the `upm-vX.Y.Z` tag are published too (upm-branch.ps1): the
+# Unity plugin with its editor DLLs, for Unity Package Manager's "Add package from git URL".
 #
 # Auth: uses $env:GITHUB_TOKEN if set, otherwise extracts the stored
 # credential from Git Credential Manager (the same one 'git push' uses).
@@ -23,7 +27,8 @@ param(
     [string]$Notes = "",
     [switch]$SkipBuild,
     [switch]$DryRun,
-    [switch]$Resume
+    [switch]$Resume,
+    [switch]$SkipUpm
 )
 
 $ErrorActionPreference = "Stop"
@@ -48,9 +53,9 @@ if ($Resume) {
     if ($remoteTag -ne $localTag) {
         throw "-Resume: tag $Version on origin is '$remoteTag', locally $localTag. Resume only a tag this script pushed."
     }
-    # What the release ships is the tagged commit. Fixing this script to get past the step that
-    # failed is the one change allowed after it: anything else would be missing from the release.
-    $since = @(git diff --name-only $Version HEAD | Where-Object { $_ -and $_ -ne "publish-release.ps1" })
+    # What the release ships is the tagged commit. Fixing the release scripts to get past the step
+    # that failed is the one change allowed after it: anything else would be missing from the release.
+    $since = @(git diff --name-only $Version HEAD | Where-Object { $_ -and $_ -notin @("publish-release.ps1", "upm-branch.ps1") })
     if ($since.Count -gt 0) {
         throw "-Resume: since $Version, HEAD also changed $($since -join ', '). Those changes would not be in the release."
     }
@@ -174,10 +179,19 @@ if (-not $Notes) {
     $Notes += "`n`nSee the [Quick Start](https://github.com/$repoSlug#quick-start-recommended) for setup instructions."
 }
 
+# The Unity Package Manager branch, built now (nothing pushed) so that missing DLLs, DLLs built from other
+# sources or a package.json at another version stop the run before the tag. A resumed run takes the files
+# of the tag, not of HEAD.
+$upmSource = if ($Resume) { $Version } else { "HEAD" }
+if (-not $SkipUpm) {
+    & "$repoRoot\upm-branch.ps1" -Version $Version -Source $upmSource -List:$DryRun
+}
+
 if ($DryRun) {
     Write-Host "`n--- DRY RUN: would tag $Version and create release with notes: ---"
     Write-Host $Notes
     Write-Host "--- and upload: $($assets.Name -join ', ') ---"
+    if (-not $SkipUpm) { Write-Host "--- and push the upm branch and the upm-$Version tag (the package listed above) ---" }
     exit 0
 }
 
@@ -231,6 +245,12 @@ foreach ($a in $assets) {
         -Headers @{ Authorization = "Bearer $token" } `
         -ContentType $a.ContentType -InFile $path
     Write-Host "  -> $($uploaded.state) ($([math]::Round($uploaded.size / 1MB, 1)) MB)"
+}
+
+# After the assets: the package a git URL installs is the same release, published last. Already
+# there (a resumed run) is left as it is.
+if (-not $SkipUpm) {
+    & "$repoRoot\upm-branch.ps1" -Version $Version -Source $Version -Push
 }
 
 Write-Host "`nDone: $($release.html_url)"
