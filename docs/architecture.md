@@ -172,7 +172,8 @@ AkerMCP/
 │           └── MacScreenCapture.cs      Quartz CGWindowListCreateImage + ImageIO P/Invoke
 ├── Client/                              AkerMcp.Client (netstandard2.1)
 │   ├── EnginePluginBase.cs             Abstract base for adapters
-│   ├── IpcRequestHandler.cs            Request routing and execution
+│   ├── IpcRequestHandler.cs            Request routing: consent, dispatch, cancel, activity log
+│   ├── IpcRequestHandler.<Domain>.cs   per domain (Scene, Editor, Screenshot, Authoring, Project, Build, Play)
 │   ├── PluginDiscovery.cs              Lock-file based auto-discovery
 │   ├── MainThreadDispatcherBase.cs     Thread-safe queue with TCS pattern
 │   └── ClientConfiguration.cs          Client-side settings

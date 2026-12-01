@@ -350,7 +350,8 @@ engine. They go out in `initialize` and `tools/list`, before any engine has conn
 - **A tool's metadata in one place.** `ToolRegistry` is split by domain (`ToolRegistry.<Domain>.cs`: its
   registrations and handlers), but a tool's description, hints and profile still live in `ToolDocs`,
   `ToolAnnotationTable` and `ToolProfiles`, which the loopback checks against each other. Moving them next
-  to the registration is the rest of that ticket; `IpcRequestHandler` (about 1,600 lines) is next to split.
+  to the registration is the rest of that ticket. `IpcRequestHandler` is split the same way
+  (`IpcRequestHandler.<Domain>.cs`), by the same Roslyn pass.
 
 ## Known limits, decided rather than pending
 
