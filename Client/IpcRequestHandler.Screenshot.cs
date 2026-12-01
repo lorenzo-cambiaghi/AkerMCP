@@ -49,7 +49,11 @@ namespace AkerMcp.Client
                         "or move the editor camera with execute.");
             }
 
-            var captured = await _dispatcher.RunOnMainThread(() =>
+            // A capture another process takes (a Godot game's own frame) comes back through the main thread: asked off it.
+            (byte[] bytes, string contentType)? captured = null;
+            if (framing == null && _screenCapture is IAsyncScreenCapture asyncCapture)
+                captured = await asyncCapture.CaptureViewAsync(viewType, ct).ConfigureAwait(false);
+            captured ??= await _dispatcher.RunOnMainThread(() =>
             {
                 if (framing == null) return _screenCapture.CaptureView(viewType);
                 var node = _sceneGraph.GetNode(focus!) ?? throw new RequestFailure($"Object not found: {focus}");

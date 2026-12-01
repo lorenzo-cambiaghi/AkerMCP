@@ -47,6 +47,9 @@ namespace AkerMcp.Client
             if (_playModeController == null) return PlayNotSupportedJson();
             var args = ParseArgs(request);
             bool paused = !args.TryGetProperty("paused", out var p) || p.GetBoolean();
+            // Off the main thread: a game in its own process answers through it (IAsyncPlayModeController).
+            if (_playModeController is IAsyncPlayModeController asyncPlay)
+                return JsonSerializer.Serialize(await asyncPlay.SetPausedAsync(paused, ct).ConfigureAwait(false), _compactJsonOptions);
             return await _dispatcher.RunOnMainThread(
                 () => JsonSerializer.Serialize(_playModeController.SetPaused(paused), _compactJsonOptions), ct);
         }
@@ -57,6 +60,8 @@ namespace AkerMcp.Client
             var args = ParseArgs(request);
             int frames = args.TryGetProperty("frames", out var f) && f.ValueKind == JsonValueKind.Number
                 ? f.GetInt32() : 1;
+            if (_playModeController is IAsyncPlayModeController asyncPlay)
+                return JsonSerializer.Serialize(await asyncPlay.StepAsync(frames, ct).ConfigureAwait(false), _compactJsonOptions);
             return await _dispatcher.RunOnMainThread(
                 () => JsonSerializer.Serialize(_playModeController.Step(frames), _compactJsonOptions), ct);
         }

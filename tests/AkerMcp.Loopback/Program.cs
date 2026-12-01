@@ -1386,6 +1386,27 @@ namespace AkerMcp.Loopback
             Check("a cancel that arrives before its build registers still stops it",
                 stopped && System.Text.Encoding.UTF8.GetString(lateBuild.Result.Payload ?? Array.Empty<byte>()).Contains("cancelled"),
                 stopped ? System.Text.Encoding.UTF8.GetString(lateBuild.Result.Payload ?? Array.Empty<byte>()) : "still running");
+
+            // A game in its own process (Godot's) answers a pause, a step and a capture of itself through the editor's main
+            // thread: asked from there, they would wait for ever. The async interfaces are called off it; a capture they
+            // decline (null) is the editor's, on the main thread as before.
+            var asyncPlay = new FakeAsyncPlay();
+            var asyncCapture = new FakeAsyncCapture();
+            var gameHandler = new IpcRequestHandler(new FakeSceneGraph(), new FakeCapabilities(), new FakeDispatcher(), new ClientConfiguration(),
+                screenCapture: asyncCapture, playModeController: asyncPlay);
+            var paused = await gameHandler.HandleRequest(Req(20, "set_play_pause", new { paused = true }), CancellationToken.None);
+            var stepped = await gameHandler.HandleRequest(Req(21, "play_step", new { frames = 3 }), CancellationToken.None);
+            var steppedJson = System.Text.Encoding.UTF8.GetString(stepped.Payload ?? Array.Empty<byte>());
+            Check("pause and step of a game in its own process: the async interface, off the main thread, its state returned",
+                string.Join(" | ", asyncPlay.Calls) == "pause True async | step 3 async" && paused.Success && steppedJson.Contains("\"frameCount\":3"),
+                string.Join(" | ", asyncPlay.Calls) + " -> " + steppedJson);
+            var gameShot = await gameHandler.HandleRequest(Req(22, "take_screenshot", new { view = "game" }), CancellationToken.None);
+            var sceneShot = await gameHandler.HandleRequest(Req(23, "take_screenshot", new { view = "scene" }), CancellationToken.None);
+            Check("a capture the game takes of itself comes off the main thread; one the async path declines is the editor's, on it",
+                gameShot.Payload != null && gameShot.Payload.SequenceEqual(FakeAsyncCapture.GamePng)
+                && sceneShot.Payload != null && sceneShot.Payload.SequenceEqual(FakeAsyncCapture.ScenePng)
+                && string.Join(" | ", asyncCapture.Calls) == "game async | scene async | scene sync",
+                string.Join(" | ", asyncCapture.Calls));
         }
 
         private static async Task<ToolResult> Call(ToolRegistry reg, string name, object argsObj)

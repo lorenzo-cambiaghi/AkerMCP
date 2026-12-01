@@ -348,6 +348,57 @@ namespace AkerMcp.Loopback
         public PlatformSwitchResult SwitchPlatform(string platform) => new PlatformSwitchResult { Success = false };
     }
 
+    /// <summary>
+    /// A game in a process of its own, as Godot's: its pause and step answer only through the editor's main thread, so
+    /// the synchronous path (dispatched there) is the wrong one. Records where each call ran.
+    /// </summary>
+    public sealed class FakeAsyncPlay : IPlayModeController, IAsyncPlayModeController
+    {
+        public readonly List<string> Calls = new List<string>();
+        private long _frames;
+
+        public Task<PlayState> SetPausedAsync(bool paused, CancellationToken ct)
+        {
+            lock (Calls) Calls.Add($"pause {paused} async{(FakeDispatcher.OnMainThread ? " ON THE MAIN THREAD" : "")}");
+            return Task.FromResult(new PlayState { IsPlaying = true, IsPaused = paused, FrameCount = _frames });
+        }
+
+        public async Task<PlayState> StepAsync(int frames, CancellationToken ct)
+        {
+            lock (Calls) Calls.Add($"step {frames} async{(FakeDispatcher.OnMainThread ? " ON THE MAIN THREAD" : "")}");
+            await Task.Yield();
+            _frames += frames;
+            return new PlayState { IsPlaying = true, IsPaused = true, FrameCount = _frames };
+        }
+
+        public PlayState GetState() => new PlayState { IsPlaying = true, FrameCount = _frames };
+        public PlayState EnterPlay() => GetState();
+        public PlayState ExitPlay() => new PlayState();
+        public PlayState SetPaused(bool paused) { lock (Calls) Calls.Add("pause sync"); return new PlayState { Error = "the synchronous path was taken" }; }
+        public PlayState Step(int frames) { lock (Calls) Calls.Add("step sync"); return new PlayState { Error = "the synchronous path was taken" }; }
+    }
+
+    /// <summary>The game view captured by the game's process (asynchronously), the scene view by the editor (on its main thread).</summary>
+    public sealed class FakeAsyncCapture : IScreenCapture, IAsyncScreenCapture
+    {
+        public readonly List<string> Calls = new List<string>();
+        public static readonly byte[] GamePng = { 0x89, (byte)'P', (byte)'N', (byte)'G', 1 };
+        public static readonly byte[] ScenePng = { 0x89, (byte)'P', (byte)'N', (byte)'G', 2 };
+
+        public async Task<(byte[] bytes, string contentType)?> CaptureViewAsync(string viewType, CancellationToken ct)
+        {
+            lock (Calls) Calls.Add($"{viewType} async{(FakeDispatcher.OnMainThread ? " ON THE MAIN THREAD" : "")}");
+            await Task.Yield();
+            return viewType == "game" ? (GamePng, "image/png") : null;
+        }
+
+        public (byte[] bytes, string contentType)? CaptureView(string viewType)
+        {
+            lock (Calls) Calls.Add($"{viewType} sync{(FakeDispatcher.OnMainThread ? "" : " OFF THE MAIN THREAD")}");
+            return (viewType == "game" ? new byte[] { 0 } : ScenePng, "image/png");
+        }
+    }
+
     public sealed class FakeScreenCapture : IScreenCapture, IViewFraming
     {
         private static readonly byte[] Png = MakePng();
