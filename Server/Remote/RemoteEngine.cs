@@ -1,7 +1,9 @@
 using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using AkerMcp.Client;
@@ -15,16 +17,38 @@ namespace AkerMcp.Server.Remote
     /// server, the IPC protocol and the tools that live in the server (create_sprite's rasterizer, playtest, the window
     /// tools) work unchanged; only the engine is elsewhere.
     /// </summary>
+    /// <summary>
+    /// What the bridge does itself instead of asking the plug: `aker-mcp three` drives the browser over the DevTools
+    /// protocol, whose screenshots include the page's HTML and whose input events are the browser's own, trusted ones.
+    /// </summary>
+    public sealed class RemoteOverrides
+    {
+        public IScreenCapture? Capture { get; set; }
+        public IInputSimulator? Input { get; set; }
+        /// <summary>Lets go of keys and buttons the override holds down: called on exit_play, as the OS path does.</summary>
+        public Action? ReleaseInput { get; set; }
+
+        /// <summary>
+        /// When <see cref="ProjectFixed"/>: the project the bridge's own command line named (or none), in place of what
+        /// the plug's hello says. `aker-mcp three` knows the app's folder; the page, which anyone with the token can
+        /// write, does not choose where files go.
+        /// </summary>
+        public string? Project { get; set; }
+        public bool ProjectFixed { get; set; }
+    }
+
     public sealed class RemoteEnginePlugin : EnginePluginBase
     {
         private readonly RemoteSession _session;
         private readonly RemoteHello _hello;
         private readonly RemoteEditorContext _editor;
+        private readonly RemoteOverrides? _overrides;
 
-        public RemoteEnginePlugin(RemoteSession session, RemoteHello hello)
+        public RemoteEnginePlugin(RemoteSession session, RemoteHello hello, RemoteOverrides? overrides = null)
         {
             _session = session;
             _hello = hello;
+            _overrides = overrides;
             _editor = new RemoteEditorContext(session, hello);
         }
 
@@ -33,11 +57,14 @@ namespace AkerMcp.Server.Remote
         protected override IMainThreadDispatcher CreateDispatcher() => new RemoteDispatcher();
         protected override IEditorContext? CreateEditorContext() => _editor;
         protected override ICodeExecutor? CreateCodeExecutor() => _hello.Has("execute") ? new RemoteCodeExecutor(_session) : null;
-        protected override IScreenCapture? CreateScreenCapture() => _hello.Has("capture") ? new RemoteScreenCapture(_session) : null;
-        protected override IPlayModeController? CreatePlayModeController() => _hello.Has("play") ? new RemotePlayModeController(_session) : null;
-        protected override IInputSimulator? CreateInputSimulator() => _hello.Has("input") ? new RemoteInputSimulator(_session) : null;
-        protected override ISpriteImporter? CreateSpriteImporter() => _hello.Has("sprite") ? new RemoteSpriteImporter(_session) : null;
-        protected override ISoundImporter? CreateSoundImporter() => _hello.Has("sound") ? new RemoteSoundImporter(_session) : null;
+        protected override IScreenCapture? CreateScreenCapture() =>
+            _overrides?.Capture ?? (_hello.Has("capture") ? new RemoteScreenCapture(_session) : null);
+        protected override IPlayModeController? CreatePlayModeController() =>
+            _hello.Has("play") ? new RemotePlayModeController(_session, _overrides?.ReleaseInput) : null;
+        protected override IInputSimulator? CreateInputSimulator() =>
+            _overrides?.Input ?? (_hello.Has("input") ? new RemoteInputSimulator(_session) : null);
+        protected override ISpriteImporter? CreateSpriteImporter() => _hello.Has("sprite") ? new RemoteSpriteImporter(_session, _hello) : null;
+        protected override ISoundImporter? CreateSoundImporter() => _hello.Has("sound") ? new RemoteSoundImporter(_session, _hello) : null;
 
         // In the lock file: the server sends this engine its probes as expressions to evaluate, never wrapped in C#.
         protected override string? ExecuteLanguage => _hello.Has("execute") ? _hello.Language : null;
@@ -331,7 +358,13 @@ namespace AkerMcp.Server.Remote
     {
         private static readonly JsonSerializerOptions Json = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
         private readonly RemoteSession _session;
-        public RemotePlayModeController(RemoteSession session) => _session = session;
+        private readonly Action? _releaseInput;
+
+        public RemotePlayModeController(RemoteSession session, Action? releaseInput = null)
+        {
+            _session = session;
+            _releaseInput = releaseInput;
+        }
 
         private PlayState Call(string method, object? p)
         {
@@ -341,7 +374,13 @@ namespace AkerMcp.Server.Remote
 
         public PlayState GetState() => Call("play.state", null);
         public PlayState EnterPlay() => Call("play.enter", null);
-        public PlayState ExitPlay() => Call("play.exit", null);
+
+        public PlayState ExitPlay()
+        {
+            // A key the bridge pressed and never released would stay down in the page after play.
+            try { _releaseInput?.Invoke(); } catch { /* the plug's exit still happens */ }
+            return Call("play.exit", null);
+        }
         public PlayState SetPaused(bool paused) => Call("play.pause", new { paused });
         public PlayState Step(int frames) => Call("play.step", new { frames });
     }
@@ -370,13 +409,21 @@ namespace AkerMcp.Server.Remote
     internal sealed class RemoteSpriteImporter : ISpriteImporter
     {
         private readonly RemoteSession _session;
-        public RemoteSpriteImporter(RemoteSession session) => _session = session;
+        private readonly RemoteHello _hello;
+
+        public RemoteSpriteImporter(RemoteSession session, RemoteHello hello)
+        {
+            _session = session;
+            _hello = hello;
+        }
 
         public SpriteImportResult ImportSprite(SpriteImportRequest request)
         {
+            var file = RemoteAssets.Write(_hello, request.Name, "png", request.Png);
             var r = _session.CallSync("import.sprite", new
             {
                 name = request.Name,
+                file,
                 png = Convert.ToBase64String(request.Png),
                 pixelsPerUnit = request.PixelsPerUnit,
                 pivot = new { x = request.PivotX, y = request.PivotY },
@@ -397,13 +444,21 @@ namespace AkerMcp.Server.Remote
     internal sealed class RemoteSoundImporter : ISoundImporter
     {
         private readonly RemoteSession _session;
-        public RemoteSoundImporter(RemoteSession session) => _session = session;
+        private readonly RemoteHello _hello;
+
+        public RemoteSoundImporter(RemoteSession session, RemoteHello hello)
+        {
+            _session = session;
+            _hello = hello;
+        }
 
         public SoundImportResult ImportSound(SoundImportRequest request)
         {
+            var file = RemoteAssets.Write(_hello, request.Name, "wav", request.Wav);
             var r = _session.CallSync("import.sound", new
             {
                 name = request.Name,
+                file,
                 wav = Convert.ToBase64String(request.Wav),
                 volume = request.Volume,
                 loop = request.Loop,
@@ -417,6 +472,36 @@ namespace AkerMcp.Server.Remote
                 NodePath = RemoteImport.Str(r, "nodePath"),
                 Message = RemoteImport.Str(r, "message") ?? "",
             };
+        }
+    }
+
+    /// <summary>The files create_sprite and create_sound make, written where the plug's project serves them.</summary>
+    internal static class RemoteAssets
+    {
+        /// <summary>
+        /// Writes <c>&lt;project&gt;/&lt;assets&gt;/&lt;name&gt;.&lt;extension&gt;</c> when the hello gave an existing project
+        /// folder and an assets folder inside it, and answers the path relative to the project; null when it gave none.
+        /// The name is reduced to letters, digits and . _ -, and the folder may not climb out of the project.
+        /// </summary>
+        public static string? Write(RemoteHello hello, string name, string extension, byte[] bytes)
+        {
+            if (string.IsNullOrWhiteSpace(hello.Project) || string.IsNullOrWhiteSpace(hello.Assets)) return null;
+            var root = Path.GetFullPath(hello.Project!);
+            if (!Directory.Exists(root)) return null;
+            var folder = Path.GetFullPath(Path.Combine(root, hello.Assets!));
+            var rootWithSeparator = root.EndsWith(Path.DirectorySeparatorChar) ? root : root + Path.DirectorySeparatorChar;
+            // Case matters where the file system says it does: on Linux ../Proj is another folder than ../proj.
+            var comparison = OperatingSystem.IsWindows() || OperatingSystem.IsMacOS() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+            if (!folder.StartsWith(rootWithSeparator, comparison))
+                throw new InvalidOperationException($"The plug's assets folder '{hello.Assets}' is outside its project; nothing written.");
+            var safe = Regex.Replace(name ?? "", "[^A-Za-z0-9._-]", "_").Trim('.', '_');
+            if (safe.Length == 0) safe = "asset";
+            // Names Windows keeps for devices, with any extension: CON.png is the console, not a file.
+            if (Regex.IsMatch(safe, @"^(CON|PRN|AUX|NUL|COM[0-9]|LPT[0-9])(\.|$)", RegexOptions.IgnoreCase)) safe = "_" + safe;
+            Directory.CreateDirectory(folder);
+            var file = Path.Combine(folder, safe + "." + extension);
+            File.WriteAllBytes(file, bytes);
+            return Path.GetRelativePath(root, file).Replace('\\', '/');
         }
     }
 

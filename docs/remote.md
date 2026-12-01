@@ -14,8 +14,9 @@ AI client ⇄ aker-mcp (MCP server) ⇄ pipe ⇄ aker-mcp remote ⇄ WebSocket, 
 The plug is the only part written per engine, in the engine's own language. This page is its contract.
 
 > **Status.** The bridge and this protocol are tested end to end by the loopback suite, with a plug written
-> in C# that speaks the protocol as a JavaScript one would. No plug for a real engine ships yet, and the
-> bridge has only run on Windows.
+> in C# that speaks the protocol as a JavaScript one would. The first plug for a real engine is three.js
+> ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome.
+> All of it has only run on Windows.
 
 ## Running it
 
@@ -88,7 +89,8 @@ The plug's first message, a request:
 | `engine`, `version` | What `engine_status` shows; `engine` is also what a server can be pinned to (`AKER_MCP_ENGINE`). It names a file and a pipe, so it is letters, digits, spaces and `. _ + -`, 64 at most. |
 | `language` | The language `execute` and `evaluate` take: `javascript`, `python`, `lua`. Required when `capabilities` has `execute`. |
 | `capabilities` | What the plug serves beyond the scene, from the list below. A tool whose capability is missing answers that the engine does not support it. |
-| `project` | The project folder, if there is one: `get_project_info` and `engine_status` show it. |
+| `project` | The project folder, if there is one: `get_project_info` and `engine_status` show it, and `write_script` writes inside it. |
+| `assets` | A folder inside `project` (`public/aker`) where the bridge writes the files of `create_sprite` and `create_sound` before handing them over: a plug that cannot write files (a page) still gets them on disk. It may not climb out of the project. |
 | `window` | A substring of the engine window's title. When the plug does not inject input itself, the server focuses this window and types at OS level; without it, input is refused, never sent to some other window. |
 | `pid` | The engine's process id, if it knows it (Blender does, a page does not); `0` otherwise. When the plug does not capture, the server captures this process's main window, or with no `pid` the `window` by its title; with neither, `take_screenshot` is refused. |
 
@@ -180,16 +182,38 @@ the file in its project and, if asked, in the scene.
 
 | Method | Params | Result |
 |---|---|---|
-| `import.sprite` | `{name, png: "<base64>", pixelsPerUnit, pivot: {x, y}, filter: "smooth" or "point", scenePath, position}` | `{assetPath, nodePath, message}` |
-| `import.sound` | `{name, wav: "<base64>", volume, loop, autoPlay, scenePath, position}` | `{assetPath, nodePath, message}` |
+| `import.sprite` | `{name, file, png: "<base64>", pixelsPerUnit, pivot: {x, y}, filter: "smooth" or "point", scenePath, position}` | `{assetPath, nodePath, message}` |
+| `import.sound` | `{name, file, wav: "<base64>", volume, loop, autoPlay, scenePath, position}` | `{assetPath, nodePath, message}` |
 
-`position` is `{x, y, z}` or null. `nodePath` is null when nothing was placed.
+`position` is `{x, y, z}` or null. `nodePath` is null when nothing was placed. `file` is the project-relative path
+the bridge already wrote the bytes to (`public/aker/coin.png`, the name reduced to letters, digits and `. _ -`), or
+null when the hello gave no `project` and `assets`.
 
 ### Timeouts
 
 The bridge waits 10 s for a scene or node call, 20 s for a capture, a play call, input or an import, and
 `timeoutMs` plus 5 s for `execute` and `evaluate`. A plug that needs to run on its engine's own thread (a
 render loop, Blender's main thread) queues the call there and answers when it has run.
+
+## three.js: `aker-mcp three <url>`
+
+For a three.js app nothing needs installing in it:
+
+```
+aker-mcp three http://localhost:5173 [--project <dir>] [--browser chrome|edge|<path>] [--headless] [--size WxH]
+```
+
+It runs the bridge, opens the page in a Chrome or Edge of its own (a fresh temporary profile) and, through the
+DevTools protocol, puts the plug in the page before the app's first script, for the page's origin only. The plug
+attaches when three.js announces its renderer and the app draws a scene with a camera. The bridge itself takes the
+screenshots (`Page.captureScreenshot`, HTML included) and sends the input (the browser's own trusted key and mouse
+events, mouse coordinates in the page's CSS pixels). Ctrl+C or closing the browser stops it and deletes the profile;
+on Windows a bridge killed outright takes its browser with it. Files go to the `--project` folder whatever the page
+says. While the browser runs, its DevTools port is open on 127.0.0.1 to the programs of this machine (not to web
+pages), as for any Chrome started with remote debugging.
+
+The same plug works from the app's own code with `attach()`, against `aker-mcp remote`. What the AI sees, and how
+play and pause map onto a page's frame loop, is in [plugs/three](../plugs/three/README.md).
 
 ## Not bridged yet
 

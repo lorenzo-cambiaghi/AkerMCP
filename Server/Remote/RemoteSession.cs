@@ -21,6 +21,11 @@ namespace AkerMcp.Server.Remote
         public string[] Capabilities { get; set; } = Array.Empty<string>();
         /// <summary>Its project folder, if it has one (a Vite app's root, a .blend file's folder).</summary>
         public string? Project { get; set; }
+        /// <summary>
+        /// A folder under <see cref="Project"/> ("public/aker") where the bridge writes the PNGs and WAVs of create_sprite and
+        /// create_sound before handing them to the plug: a page cannot write files, the bridge can.
+        /// </summary>
+        public string? Assets { get; set; }
         /// <summary>The engine's process id, if it knows it (Blender does, a web page does not).</summary>
         public int Pid { get; set; }
         /// <summary>

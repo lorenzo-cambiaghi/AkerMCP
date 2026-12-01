@@ -20,6 +20,8 @@ namespace AkerMcp.Loopback
     {
         public static async Task Run(Action<string, bool, string?> check)
         {
+            Assets(check);
+            ThreeMode(check);
             const string token = "loopback-remote-token-0123456789";
             using var listener = new RemoteListener(0, token);
             var refused = new List<string>();
@@ -235,6 +237,52 @@ namespace AkerMcp.Loopback
             check("remote: when the plug leaves, its engine stops and its lock file goes", gone && !LockFileOf("FakePlug"), null);
             stop.Cancel();
             await Task.Delay(100);
+        }
+
+        /// <summary>
+        /// The files the bridge writes for a plug (a page cannot): inside the project's assets folder, under a plain name,
+        /// and nowhere when the plug named a folder outside its project or no project at all.
+        /// </summary>
+        private static void Assets(Action<string, bool, string?> check)
+        {
+            var project = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-remote-assets-" + Guid.NewGuid().ToString("N").Substring(0, 8));
+            System.IO.Directory.CreateDirectory(project);
+            try
+            {
+                var bytes = new byte[] { 1, 2, 3 };
+                var written = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "public/aker" }, "../../evil coin", "png", bytes);
+                var onDisk = System.IO.Path.Combine(project, "public", "aker", "evil_coin.png");
+                string? outside;
+                try { outside = RemoteAssets.Write(new RemoteHello { Project = project, Assets = "../elsewhere" }, "coin", "png", bytes); }
+                catch (InvalidOperationException ex) { outside = "refused: " + ex.Message; }
+                var none = RemoteAssets.Write(new RemoteHello { Project = null, Assets = "public/aker" }, "coin", "png", bytes);
+                check("remote assets: written in the project's assets folder under a plain name; a folder outside the project is refused",
+                    written == "public/aker/evil_coin.png" && System.IO.File.Exists(onDisk)
+                    && outside != null && outside.StartsWith("refused") && none == null
+                    && !System.IO.Directory.Exists(System.IO.Path.Combine(System.IO.Path.GetDirectoryName(project)!, "elsewhere")),
+                    $"{written} | {outside} | {none}");
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(project, true); } catch { }
+            }
+        }
+
+        /// <summary>`aker-mcp three`: the script put in every document of the tab, and the browser's key names.</summary>
+        private static void ThreeMode(Action<string, bool, string?> check)
+        {
+            const string bridge = "ws://127.0.0.1:1234/?token=secret-token-0123456789";
+            var script = ThreeInjection.Build("http://localhost:5173", bridge, "C:/games/app");
+            var guard = script.IndexOf("if (location.origin !== \"http://localhost:5173\") return;", StringComparison.Ordinal);
+            var plugAt = script.IndexOf("AkerMcpThree", StringComparison.Ordinal);
+            var tokenAt = script.IndexOf("secret-token", StringComparison.Ordinal);
+            check("three: the injected script checks the page's origin before the plug or the token appear",
+                guard > 0 && plugAt > guard && tokenAt > guard && script.Contains("autoAttach("), $"guard {guard}, plug {plugAt}, token {tokenAt}");
+
+            string Key(string name) => AkerMcp.Server.Remote.Cdp.CdpKeys.Resolve(name) is { } k ? $"{k.Name}|{k.Code}|{k.KeyCode}|{k.Text}" : "none";
+            var keys = string.Join(", ", new[] { "Space", "Up", "w", "7", "F5", "Enter", "Nope" }.Select(Key));
+            check("three: send_input's key names as the browser's key events want them",
+                keys == " |Space|32| , ArrowUp|ArrowUp|38|, w|KeyW|87|w, 7|Digit7|55|7, F5|F5|116|, Enter|Enter|13|\r, none", keys);
         }
 
         /// <summary>A failure the fake plug reports with a string code, as a hand-written plug might.</summary>

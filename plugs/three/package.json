@@ -1,0 +1,31 @@
+{
+  "name": "aker-mcp-three",
+  "version": "0.1.0",
+  "description": "AkerMCP plug for three.js: lets an AI inspect, edit, capture and playtest a running three.js scene through aker-mcp remote",
+  "type": "module",
+  "main": "src/index.js",
+  "exports": {
+    ".": "./src/index.js",
+    "./plug.js": "./src/plug.js"
+  },
+  "files": [
+    "src",
+    "README.md"
+  ],
+  "license": "Apache-2.0",
+  "peerDependencies": {
+    "three": ">=0.150.0"
+  },
+  "devDependencies": {
+    "three": "0.187.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/lorenzo-cambiaghi/AkerMCP.git",
+    "directory": "plugs/three"
+  },
+  "homepage": "https://github.com/lorenzo-cambiaghi/AkerMCP/tree/main/plugs/three"
+}

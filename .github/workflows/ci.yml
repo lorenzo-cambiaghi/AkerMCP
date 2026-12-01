@@ -90,3 +90,25 @@ jobs:
           echo "$out"
           npm_version=$(node -p "require('./packages/npm/package.json').version")
           echo "$out" | grep -q "AkerMcp.Server $npm_version " || { echo "the server is not $npm_version, the npm launcher's version"; exit 1; }
+
+  # The plugs for engines bridged by `aker-mcp remote`: the three.js one runs its checks in Node against three.js.
+  # Its end-to-end run (plugs/three/test/e2e.mjs) needs a browser: by hand.
+  plugs:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+
+      - name: three.js plug
+        working-directory: plugs/three
+        run: |
+          npm ci --no-audit --no-fund
+          npm test

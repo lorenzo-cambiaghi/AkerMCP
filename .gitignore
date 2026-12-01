@@ -84,3 +84,6 @@ flappy-bird-demo.md
 piano-lancio.md
 *.demo.md
 out/
+
+# JavaScript dependencies (samples/threejs, plugs/three)
+node_modules/

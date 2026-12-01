@@ -38,6 +38,8 @@
   <ItemGroup>
     <!-- Written next to a downloaded SoundFont: MIT asks that the notice go with every copy. -->
     <EmbeddedResource Include="..\docs\FluidR3-LICENSE.txt" LogicalName="FluidR3-LICENSE.txt" />
+    <!-- The three.js plug, injected into the page by `aker-mcp three`: one source with the npm package's. -->
+    <EmbeddedResource Include="..\plugs\three\src\plug.js" LogicalName="AkerMcp.Server.Remote.three-plug.js" />
     <!-- Its own short README: the repository's has relative links and images, which nuget.org cannot show. -->
     <None Include="README.nuget.md" Pack="true" PackagePath="\README.md" />
   </ItemGroup>

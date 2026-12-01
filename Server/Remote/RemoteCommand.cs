@@ -72,7 +72,7 @@ namespace AkerMcp.Server.Remote
         /// One plug, from hello to goodbye: the pipe exists while the plug is connected, so the server sees the engine
         /// come and go as it would see an editor open and close.
         /// </summary>
-        public static async Task Serve(RemoteSession session, Action<string>? log = null)
+        public static async Task Serve(RemoteSession session, Action<string>? log = null, RemoteOverrides? overrides = null)
         {
             log ??= Console.WriteLine;
             session.OnProtocolError += why => log("[remote] " + why);
@@ -87,6 +87,12 @@ namespace AkerMcp.Server.Remote
                 return;
             }
 
+            if (overrides is { ProjectFixed: true })
+            {
+                hello.Project = overrides.Project;
+                hello.Assets = overrides.Project != null ? "public/aker" : null;
+            }
+
             // One engine at a time in this process: its lock file and pipe are named {engine}-{this pid}, so a plug that
             // comes back at once (a page reload) must wait for the previous one's engine to have stopped, or that stop
             // deleted the lock file the new one had just written, and the server never found it.
@@ -94,7 +100,7 @@ namespace AkerMcp.Server.Remote
             try
             {
                 if (!session.IsOpen) return;
-                using var plugin = new RemoteEnginePlugin(session, hello);
+                using var plugin = new RemoteEnginePlugin(session, hello, overrides);
                 try { plugin.Start(); }
                 catch (Exception ex)
                 {

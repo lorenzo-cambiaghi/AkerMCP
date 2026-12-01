@@ -174,7 +174,7 @@ Not built:
 - **Godot and Stride have no Connect button.** They use `AkerMcp.Server setup`; a Godot dock or a
   Game Studio menu would reuse `Shared/Setup` as the Unity window does.
 
-## `aker-mcp remote`: tested with a plug written for the test, no real one yet
+## `aker-mcp remote`: tested with a plug written for the test, and with three.js
 
 The bridge (`Server/Remote/`, protocol in `docs/remote.md`) runs end to end in the loopback suite: a plug written
 in C# over `ClientWebSocket`, speaking JSON-RPC as a JavaScript one would, is found by the server through its lock
@@ -184,8 +184,8 @@ web page's origin (403), a second plug (409), an `execute` announced without its
 failing with its mechanism sabotaged: the JSON passed through as JSON, the probes sent to `evaluate` instead of
 wrapped in C#, the language in the lock file, the hello's check, the engine window that is not the bridge's.
 
-- [ ] **A real plug.** three.js is AKER-18, Blender AKER-19. The first one will say whether `inspect`'s separate
-      calls for children, properties, methods and components need to become one `node.describe`.
+- [ ] **`inspect`'s separate calls** for children, properties, methods and components: one `node.describe` would
+      make them one. Not measured on three.js, where nothing felt slow on a twelve-object scene.
 - [ ] **macOS and Linux.** The handshake is done by hand on a `TcpListener` (`HttpListener` needs a URL
       reservation on Windows); nothing there has run off Windows.
 - [ ] **OS-level input and capture into the plug's window.** Without `input` or `capture`, the server works in the
@@ -194,6 +194,41 @@ wrapped in C#, the language in the lock file, the hello's check, the engine wind
 
 Not bridged: scene files, `refresh_scripts` and compile errors, builds, asset search, `focus_object`. They answer
 that the engine lacks them, as on an editor that does.
+
+### three.js (`plugs/three`, `aker-mcp three`)
+
+Seen working on Windows, in a headless Chrome (`plugs/three/test/e2e.mjs`, 20 checks, against `samples/threejs`, a
+game with no AkerMCP in it): with `aker-mcp three`, the page found as an engine, query, inspect, set_property on a
+material and a light, JavaScript execute with THREE, the browser's screenshot, a playtest whose jump is a trusted
+key event and whose assertions are JavaScript, exit_play freezing the frame loop and play_step running exactly the
+frames asked, create_sprite writing `public/aker` and placing a sprite, the console's errors, no plug on another
+origin in the same tab (still none once that page has loaded), a closed browser ending the bridge and its profile
+deleted, and a bridge killed outright taking its browser with it. With `attach()` from the app against
+`aker-mcp remote`: execute, the canvas captured at the end of a frame and once while frozen, a playtest with DOM key
+events. In Node (`npm test`, 14 tests): the plug against three.js, and its frame loop against a window and a clock the
+test moves by hand: a cancel within a frame, a step of 400 frames across thirty seconds of a slow page, the game's
+clock standing still while frozen, overlapping scripts' console, the mouse's button masks.
+
+Seen failing with their piece sabotaged: sibling paths, asynchronous probes, the frame freeze, the origin guard, the
+close on `pagehide`, the job, the assets folder's check, the cancel within a frame, the step's timer (put back to the
+five seconds that cut long steps short), the clock, the scripts' console collectors, the button masks. The close on
+`pagehide` matters: a page frozen in the back/forward cache kept its socket open and answered nothing, and a
+`close(1001)`, which a script may not send, had kept it from working in some runs. Not sabotaged: the capture's wait
+for a frame that drew, the browser's key table and modifiers, THREE found among the page's modules, the dialogs.
+
+- [ ] **Edge, a visible window, macOS and Linux.** Only Chrome headless on Windows has run; so the scale factor forced
+      to 1 (screenshot pixels = CSS pixels on a scaled display) and the modifiers of trusted keys are unseen.
+- [ ] **Ctrl+C and a closed terminal.** They end in the same cleanup as a closed browser, which ran; the terminal's
+      (SIGHUP) runs it inside the signal handler, before Windows ends the process. Neither was tried. On macOS and
+      Linux a bridge killed outright leaves its browser running; only Windows has the job that takes it along.
+- [ ] **The DevTools port** is open on 127.0.0.1 to the programs of the machine while the browser runs, as with any
+      Chrome started with remote debugging. `--remote-debugging-pipe` would close it, at the price of handing the
+      browser two pipes as file descriptors 3 and 4, which .NET's Process does not do.
+- [ ] **WebGPURenderer.** The plug hooks it as it hooks WebGLRenderer; never run.
+- [ ] **Apps unlike the sample**: several renderers, post-processing that only draws into render targets (the plug
+      attaches to the first scene drawn after 30 render calls), a game that kept its own reference to
+      `requestAnimationFrame` (not frozen by exit_play), an object literally named like a sibling index (`Wall[1]`),
+      thousands of siblings (each child's path is worked out from its siblings again: quadratic).
 
 Decided, not pending: the handshake and the tool descriptions name the remote case in fixed words ("an engine bridged
 by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`") instead of changing with the
