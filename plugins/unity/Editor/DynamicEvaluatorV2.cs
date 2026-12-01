@@ -50,7 +50,8 @@ namespace AkerMcp.Unity
         private int _referencesVersion;
         private readonly CompiledSnippets _compiled = new CompiledSnippets(capacity: 32);
         private readonly IMainThreadDispatcher _dispatcher;
-        private readonly StringBuilder _outputCapture = new StringBuilder();
+        // A new one for each execute: a log arriving late writes into the call it belongs to, not into the next one.
+        private StringBuilder _outputCapture = new StringBuilder();
 
         public DynamicEvaluatorV2(IMainThreadDispatcher dispatcher)
         {
@@ -135,8 +136,6 @@ namespace AkerMcp.Unity
             }
         }
 
-        private const int MaxCapturedOutputChars = 16_000;
-
         // The Roslyn that ships with Unity's Mono is 3.7, whose DEFAULT language version is C# 8 — while
         // the editor compiles the project itself at C# 9. Left at the default, this executor would reject
         // syntax that is perfectly legal everywhere else in the same project (records, `is not`,
@@ -151,7 +150,7 @@ namespace AkerMcp.Unity
             // Capture Debug.Log / Log() emitted while the script runs so the model
             // receives them in the 'output' field. Execution happens on the main
             // thread, so logMessageReceived fires synchronously within this scope.
-            _outputCapture.Clear();
+            _outputCapture = new StringBuilder();
             Application.logMessageReceived += CaptureLog;
             CodeExecutionResult result;
             try
@@ -163,18 +162,13 @@ namespace AkerMcp.Unity
                 Application.logMessageReceived -= CaptureLog;
             }
 
-            if (_outputCapture.Length > 0)
-                result.Output = _outputCapture.ToString().TrimEnd();
+            result.Output = ScriptOutput.Text(_outputCapture) ?? result.Output;
             return result;
         }
 
         private void CaptureLog(string condition, string stackTrace, LogType type)
         {
-            if (_outputCapture.Length >= MaxCapturedOutputChars)
-                return;
-            _outputCapture.AppendLine(type == LogType.Log ? condition : $"[{type}] {condition}");
-            if (_outputCapture.Length >= MaxCapturedOutputChars)
-                _outputCapture.AppendLine("…output truncated.");
+            ScriptOutput.AppendLine(_outputCapture, type == LogType.Log ? condition : $"[{type}] {condition}");
         }
 
         private CodeExecutionResult CompileAndRun(string code)
@@ -221,7 +215,7 @@ namespace AkerMcp.Unity
                 return new CodeExecutionResult
                 {
                     Success = true,
-                    ReturnValue = returnValue != null ? FormatReturnValue(returnValue) : null
+                    ReturnValue = returnValue != null ? ScriptResultFormatter.Format(returnValue, NameOf) : null
                 };
             }
             catch (Exception ex)
@@ -352,34 +346,14 @@ namespace AkerMcp.Unity
             return references;
         }
 
-        private static string FormatReturnValue(object value)
+        // How a Unity object reads in a result; the rest of the formatting is shared (ScriptResultFormatter).
+        private static string? NameOf(object value)
         {
-            if (value is string s) return s;
             if (value is UnityEngine.Object uObj && uObj == null) return "null (destroyed)";
             if (value is GameObject go) return $"GameObject(\"{go.name}\")";
             if (value is Component comp) return $"{comp.GetType().Name} on \"{comp.gameObject.name}\"";
-
-            if (value is System.Collections.IEnumerable enumerable && !(value is string))
-            {
-                var items = new List<string>();
-                foreach (var item in enumerable)
-                {
-                    items.Add(item != null ? Invariant(item) : "null");
-                    if (items.Count >= 20) { items.Add("..."); break; }
-                }
-                return $"[{string.Join(", ", items)}]";
-            }
-
-            return Invariant(value);
+            return null;
         }
-
-        // The server reads these values back (sample_state, assert_state). Formatted in the editor's culture, an
-        // it-IT machine returned 0.5f as "0,5" and a Vector3 as "(0,50, 1,00, 0,00)": the decimal comma read as a
-        // separator, and a number became two.
-        private static string Invariant(object value)
-            => value is IFormattable formattable
-                ? formattable.ToString(null, CultureInfo.InvariantCulture)
-                : value.ToString() ?? "null";
 
         /// <summary>
         /// A small most-recently-used cache of compiled snippets. Touched on the main thread only (every execute runs

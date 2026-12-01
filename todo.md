@@ -210,6 +210,20 @@ Not built:
 
 Listed so nobody spends an afternoon rediscovering them as bugs.
 
+- **`execute`'s Roslyn stays in each adapter.** What the three executors share without Roslyn is in
+  `Shared/Scripting`: the output cap and the result formatting. Sharing the compile would cost more than the
+  copies do: `Client` would take a compile-only Roslyn reference (kept out of its output, or Stride would ship a
+  second Roslyn beside Game Studio's), and a multi-target build for the collectible `AssemblyLoadContext`
+  Godot and Stride unload each snippet with, which netstandard2.1 lacks; and the engines keep snippets
+  differently (Unity caches compiled methods across calls, Godot and Stride unload them). The version is
+  not the obstacle: .NET binds a reference to Roslyn 3.7 to the 4.8 that is loaded.
+- **Next to share: the `#line` mapping.** It needs no Roslyn and is written twice, in Unity's
+  `MappedSnippet` and Godot's `SnippetSource`; Stride approximates it, so its compile errors can point a
+  line off. One mapped split in `ScriptSourceSplitter` would serve all three.
+- **Batched probes format values their own way.** `sample_state` and `assert_state` read several probes
+  in one snippet through `Convert.ToString`, so a probe alone returns `GameObject("P")` and the same probe
+  in a batch `P (UnityEngine.GameObject)`. Exposing the shared formatter on each `ScriptGlobals` would fix
+  it, but the server's snippet would then need a plugin that has it: a change for server and plugins together.
 - **On Unity, `set_property` writes `material` as a script would.** `MeshRenderer.material.color`
   gives that renderer its own copy, saved in the scene; `sharedMaterial` changes the material asset
   for every object that uses it. Routing `material` writes to `sharedMaterial` was proposed, to avoid

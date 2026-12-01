@@ -32,7 +32,55 @@ namespace AkerMcp.Loopback
             Lookup(check);
             Serializer(check);
             Splitter(check);
+            ScriptOutputAndResults(check);
             await Handler(check);
+        }
+
+        // ---- ScriptOutput / ScriptResultFormatter: what every engine's execute prints and returns ----
+        private static void ScriptOutputAndResults(Action<string, bool, string?> check)
+        {
+            var output = new StringBuilder();
+            ScriptOutput.AppendLine(output, "first");
+            ScriptOutput.AppendLine(output, new string('x', 50_000));
+            ScriptOutput.AppendLine(output, "after the cap");
+            var text = ScriptOutput.Text(output)!;
+            check("execute output: one long line is cut at the cap, the note says so once, later lines are dropped",
+                text.StartsWith("first\n") && text.EndsWith(ScriptOutput.TruncatedNote)
+                && text.Length <= ScriptOutput.MaxChars + 1 + ScriptOutput.TruncatedNote.Length
+                && text.IndexOf(ScriptOutput.TruncatedNote, StringComparison.Ordinal) == text.LastIndexOf(ScriptOutput.TruncatedNote, StringComparison.Ordinal)
+                && !text.Contains("after the cap"),
+                $"{text.Length} chars, ends '{text.Substring(Math.Max(0, text.Length - 60))}'");
+
+            var exact = new StringBuilder();
+            ScriptOutput.AppendLine(exact, new string('y', ScriptOutput.MaxChars - 1));
+            ScriptOutput.AppendLine(exact, "one more");
+            check("execute output: a line arriving when the cap is exactly reached still gets the note",
+                ScriptOutput.Text(exact)!.EndsWith(ScriptOutput.TruncatedNote), ScriptOutput.Text(exact)!.Substring(ScriptOutput.MaxChars - 5));
+            check("execute output: nothing printed is no output", ScriptOutput.Text(new StringBuilder()) == null, null);
+
+            string? Name(object o) => o is VmBody ? "Body(\"b\")" : null;
+            var previous = CultureInfo.CurrentCulture;
+            CultureInfo.CurrentCulture = new CultureInfo("it-IT");
+            try
+            {
+                var list = ScriptResultFormatter.Format(new object?[] { new VmBody(), 0.5f, null, "s" }, Name);
+                var many = ScriptResultFormatter.Format(Enumerable.Range(0, 30), Name);
+                var tuple = ScriptResultFormatter.Format((0.5f, 1.25), Name);
+                var anonymous = ScriptResultFormatter.Format(new { x = 0.5 }, Name);
+                check("execute results: a tuple or an anonymous object, whose ToString uses the current culture, comes back invariant too",
+                    tuple == "(0.5, 1.25)" && anonymous == "{ x = 0.5 }" && CultureInfo.CurrentCulture.Name == "it-IT",
+                    $"{tuple} | {anonymous} | culture after: {CultureInfo.CurrentCulture.Name}");
+                var emoji = new StringBuilder();
+                ScriptOutput.AppendLine(emoji, new string('e', ScriptOutput.MaxChars - 1) + "😀😀");
+                var emojiText = ScriptOutput.Text(emoji)!;
+                check("execute output: a cut never leaves half an emoji",
+                    !char.IsHighSurrogate(emojiText[emojiText.IndexOf('\n') - 1]), emojiText.Substring(ScriptOutput.MaxChars - 3, 6));
+                check("execute results: engine objects by name, in a list too; numbers invariant under an it-IT culture; 20 items at most",
+                    ScriptResultFormatter.Format(0.5f, Name) == "0.5" && list == "[Body(\"b\"), 0.5, null, s]"
+                    && many.EndsWith("19, ...]") && ScriptResultFormatter.Format("text", Name) == "text",
+                    $"{list} | {many}");
+            }
+            finally { CultureInfo.CurrentCulture = previous; }
         }
 
         // ---- MethodInvoker: the overload the arguments fit, or an error naming the ones there are ----

@@ -31,9 +31,6 @@ namespace AkerMcp.StrideAdapter
 
         public ScriptGlobals(StringBuilder output) => _output = output;
 
-        /// <summary>Set once Log() dropped a line because the output reached its cap.</summary>
-        internal bool OutputTruncated { get; private set; }
-
         public IEnumerable<Entity> RootEntities => StrideSceneBridge.GetRootEntities();
 
         /// <summary>
@@ -62,12 +59,7 @@ namespace AkerMcp.StrideAdapter
         {
             // Stop at the cap here, not only when the result is assembled: a Log() in a
             // long loop would otherwise grow the buffer by megabytes first.
-            if (_output.Length >= StrideCodeExecutor.MaxCapturedOutputChars)
-            {
-                OutputTruncated = true;
-                return;
-            }
-            _output.AppendLine(message?.ToString() ?? "null");
+            ScriptOutput.AppendLine(_output, message?.ToString());
         }
 
         private IEnumerable<Entity> AllEntities()
@@ -86,8 +78,6 @@ namespace AkerMcp.StrideAdapter
 
     public class StrideCodeExecutor : ICodeExecutor
     {
-        internal const int MaxCapturedOutputChars = 16_000;
-
         private readonly IMainThreadDispatcher _dispatcher;
 
         public StrideCodeExecutor(IMainThreadDispatcher dispatcher) => _dispatcher = dispatcher;
@@ -283,9 +273,9 @@ namespace AkerMcp.StrideAdapter
                 {
                     Success = true,
                     // Formatted while the context is still loaded: the value may be a snippet type.
-                    ReturnValue = returnValue != null ? FormatReturnValue(returnValue) : null
+                    ReturnValue = returnValue != null ? ScriptResultFormatter.Format(returnValue, NameOf) : null
                 };
-                result.Output = CapturedOutput(output, (instance as ScriptGlobals)?.OutputTruncated ?? false);
+                result.Output = ScriptOutput.Text(output);
                 return result;
             }
             catch (Exception ex)
@@ -295,28 +285,13 @@ namespace AkerMcp.StrideAdapter
                 {
                     Success = false,
                     Error = $"{inner.GetType().Name}: {inner.Message}\n{inner.StackTrace}",
-                    Output = CapturedOutput(output, false)
+                    Output = ScriptOutput.Text(output)
                 };
             }
             finally
             {
                 context.Unload();
             }
-        }
-
-        // The declared cap, enforced: the output goes into the tool result, and an
-        // unbounded one costs the caller's whole context window.
-        private static string? CapturedOutput(StringBuilder output, bool truncatedAtSource)
-        {
-            if (output.Length == 0) return null;
-            var text = output.ToString().TrimEnd();
-            bool truncated = truncatedAtSource;
-            if (text.Length > MaxCapturedOutputChars)
-            {
-                text = text.Substring(0, MaxCapturedOutputChars);
-                truncated = true;
-            }
-            return truncated ? text + $"\n... [output truncated at {MaxCapturedOutputChars} characters]" : text;
         }
 
         /// <summary>
@@ -420,28 +395,12 @@ namespace AkerMcp.StrideAdapter
 
         // --- formatting -----------------------------------------------------------
 
-        private static string FormatReturnValue(object value)
+        // How a Stride object reads in a result; the rest of the formatting is shared (ScriptResultFormatter).
+        private static string? NameOf(object value) => value switch
         {
-            if (value is string s) return s;
-            if (value is Entity e) return $"Entity(\"{e.Name}\")";
-            if (value is EntityComponent c) return $"{c.GetType().Name} on \"{c.Entity?.Name}\"";
-
-            if (value is System.Collections.IEnumerable enumerable && value is not string)
-            {
-                var items = new List<string>();
-                foreach (var item in enumerable)
-                {
-                    items.Add(item != null ? Invariant(item) : "null");
-                    if (items.Count >= 20) { items.Add("..."); break; }
-                }
-                return $"[{string.Join(", ", items)}]";
-            }
-            return Invariant(value);
-        }
-
-        // The server reads these values back as numbers (sample_state / assert_state): a
-        // float must come back as "0.5" whatever the editor's culture, never "0,5".
-        private static string Invariant(object value)
-            => value is IFormattable f ? f.ToString(null, CultureInfo.InvariantCulture) : value.ToString() ?? "null";
+            Entity e => $"Entity(\"{e.Name}\")",
+            EntityComponent c => $"{c.GetType().Name} on \"{c.Entity?.Name}\"",
+            _ => null,
+        };
     }
 }

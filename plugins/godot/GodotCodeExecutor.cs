@@ -82,15 +82,9 @@ namespace AkerMcp.GodotAdapter
             AppendOutput(text);
         }
 
-        // The cap was declared and never applied: a Log() in a loop grew the reply without bound.
-        private void AppendOutput(string text)
-        {
-            if (_output.Length >= GodotCodeExecutor.MaxCapturedOutputChars)
-                return;
-            _output.AppendLine(text);
-            if (_output.Length >= GodotCodeExecutor.MaxCapturedOutputChars)
-                _output.AppendLine("…output truncated.");
-        }
+        // Under the shared cap, a long single line included: checked only before a line, one Log() of a megabyte went
+        // through whole.
+        private void AppendOutput(string text) => ScriptOutput.AppendLine(_output, text);
 
         private static void Collect<T>(Node node, List<T> list) where T : Node
         {
@@ -101,15 +95,15 @@ namespace AkerMcp.GodotAdapter
 
     public class GodotCodeExecutor : ICodeExecutor
     {
-        internal const int MaxCapturedOutputChars = 16_000;
-
         // Snippet assemblies are named with this prefix, which also keeps them out of the references.
         private const string DynamicAssemblyPrefix = "AkerDynamic_";
         // The file name diagnostics report for the caller's own lines (`#line N "snippet"`).
         private const string SnippetFile = "snippet";
 
         private readonly IMainThreadDispatcher _dispatcher;
-        private readonly StringBuilder _outputCapture = new();
+        // A new one for each execute: a Log() from a task the snippet left running writes into the call that started
+        // it, not into the next one.
+        private StringBuilder _outputCapture = new();
 
         // Where Godot builds and loads the project assembly from (GodotSharpDirs:
         // <project data dir>/mono/temp/bin/Debug), for the assemblies it loads from memory.
@@ -174,10 +168,9 @@ namespace AkerMcp.GodotAdapter
 
         private CodeExecutionResult ExecuteInternal(string code)
         {
-            _outputCapture.Clear();
+            _outputCapture = new StringBuilder();
             var result = CompileAndRun(code);
-            if (_outputCapture.Length > 0)
-                result.Output = _outputCapture.ToString().TrimEnd();
+            result.Output = ScriptOutput.Text(_outputCapture) ?? result.Output;
             return result;
         }
 
@@ -267,7 +260,7 @@ namespace AkerMcp.GodotAdapter
                     return new CodeExecutionResult
                     {
                         Success = true,
-                        ReturnValue = returnValue != null ? FormatReturnValue(returnValue) : null
+                        ReturnValue = returnValue != null ? ScriptResultFormatter.Format(returnValue, NameOf) : null
                     };
                 }
             }
@@ -389,31 +382,9 @@ namespace AkerMcp.GodotAdapter
 
         // --- formatting ------------------------------------------------------------------
 
-        private static string FormatReturnValue(object value)
-        {
-            if (value is string s) return s;
-            if (value is Node node) return $"{node.GetType().Name}(\"{node.Name}\")";
-
-            if (value is System.Collections.IEnumerable enumerable && value is not string)
-            {
-                var items = new List<string>();
-                foreach (var item in enumerable)
-                {
-                    items.Add(item != null ? Invariant(item) : "null");
-                    if (items.Count >= 20) { items.Add("..."); break; }
-                }
-                return $"[{string.Join(", ", items)}]";
-            }
-
-            return Invariant(value);
-        }
-
-        // The return value is data the server reads back (sample_state, assert_state), not prose:
-        // under the editor's culture a float 0.5 came back as "0,5" on an it-IT machine.
-        private static string Invariant(object value)
-            => value is IFormattable formattable
-                ? formattable.ToString(null, CultureInfo.InvariantCulture)
-                : value.ToString() ?? "null";
+        // How a Godot object reads in a result; the rest of the formatting is shared (ScriptResultFormatter).
+        private static string? NameOf(object value) =>
+            value is Node node ? $"{node.GetType().Name}(\"{node.Name}\")" : null;
 
         // --- source ----------------------------------------------------------------------
 

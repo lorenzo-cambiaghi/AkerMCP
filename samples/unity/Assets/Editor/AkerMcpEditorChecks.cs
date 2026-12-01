@@ -70,6 +70,7 @@ public static class AkerMcpEditorChecks
             Section(PauseAndReadOnlyAnswerFromTheEditor);
             Section(ActivityLogOutlivesThePlugin);
             Section(FocusObjectFramesAndPutsTheViewBack);
+            Section(ExecuteRunsAndReports);
             Section(FailedWriteLeavesNoUndoStep);
         }
         catch (Exception ex)
@@ -671,6 +672,58 @@ public static class AkerMcpEditorChecks
         {
             UnityEngine.Object.DestroyImmediate(group);
             UnityEngine.Object.DestroyImmediate(empty);
+        }
+    }
+
+    /// <summary>
+    /// execute on Unity, through the evaluator the plugin uses: a value comes back culture-invariant, Unity objects by
+    /// name (in a list too), and a log line longer than the cap is cut with the note instead of going through whole.
+    /// </summary>
+    private static void ExecuteRunsAndReports()
+    {
+        var a = new GameObject("ExecA");
+        var b = new GameObject("ExecB");
+        try
+        {
+            var evaluator = new DynamicEvaluatorV2(_dispatcher);
+            CodeExecutionResult Run(string code)
+            {
+                // From the pool, as the pipe does: the main thread pumps the queue meanwhile, and the evaluator's await
+                // does not wait on Unity's synchronization context, which only runs between editor frames.
+                var task = System.Threading.Tasks.Task.Run(() => evaluator.Execute(code, 60_000));
+                var until = DateTime.UtcNow.AddSeconds(90);
+                while (!task.IsCompleted && DateTime.UtcNow < until)
+                {
+                    _dispatcher.ProcessQueue();
+                    System.Threading.Thread.Sleep(5);
+                }
+                return task.IsCompleted ? task.Result : new CodeExecutionResult { Success = false, Error = "did not finish" };
+            }
+
+            // Under a culture with a decimal comma, which is where a value read back as two numbers came from.
+            var culture = System.Globalization.CultureInfo.CurrentCulture;
+            System.Globalization.CultureInfo.CurrentCulture = new System.Globalization.CultureInfo("it-IT");
+            CodeExecutionResult sum, tuple;
+            try
+            {
+                sum = Run("return 0.25f + 0.25f;");
+                tuple = Run("return (new Vector3(0.5f, 1, 0), 0.25f);");
+            }
+            finally { System.Globalization.CultureInfo.CurrentCulture = culture; }
+            Check(sum.Success && sum.ReturnValue == "0.5", "execute returns a value, culture-invariant under it-IT: " + (sum.ReturnValue ?? sum.Error));
+            Check(tuple.Success && tuple.ReturnValue == "((0.50, 1.00, 0.00), 0.25)", "a tuple holding a Vector3 too: " + (tuple.ReturnValue ?? tuple.Error));
+            var objects = Run("return new[] { GameObject.Find(\"ExecA\"), GameObject.Find(\"ExecB\") };");
+            Check(objects.Success && objects.ReturnValue == "[GameObject(\"ExecA\"), GameObject(\"ExecB\")]",
+                "a list of Unity objects comes back by name: " + (objects.ReturnValue ?? objects.Error));
+            var noisy = Run("Debug.Log(new string('x', 50000)); Debug.Log(\"later\"); return 1;");
+            Check(noisy.Success && noisy.Output != null && noisy.Output.EndsWith(AkerMcp.Shared.Scripting.ScriptOutput.TruncatedNote)
+                  && noisy.Output.Length < AkerMcp.Shared.Scripting.ScriptOutput.MaxChars + 100 && !noisy.Output.Contains("later"),
+                $"a 50,000-character log line is cut at the cap with the note: {noisy.Output?.Length ?? -1} chars {noisy.Error}");
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(a);
+            UnityEngine.Object.DestroyImmediate(b);
         }
     }
 
