@@ -42,9 +42,9 @@ namespace AkerMcp.Unity.Editor
         private static readonly string[] ProfileNames = { "standard", "core", "full" };
         private static readonly GUIContent[] ProfileLabels =
         {
-            new GUIContent("standard (28 tools, default)"),
+            new GUIContent("standard (29 tools, default)"),
             new GUIContent("core (14 tools, fewest tokens)"),
-            new GUIContent("full (43 tools: sprites, audio, playtest, builds)"),
+            new GUIContent("full (44 tools: sprites, audio, playtest, builds)"),
         };
 
         private enum RowAction { None, Connect, Update, Apply, Disconnect, Replace, Repair }

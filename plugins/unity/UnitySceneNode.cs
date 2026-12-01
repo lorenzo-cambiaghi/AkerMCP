@@ -151,6 +151,15 @@ namespace AkerMcp.Unity
                 return;
             }
 
+            // The parent through Undo.SetTransformParent: a plain write of Transform.parent is not reliably undone, and
+            // Unity refuses it on a prefab instance's child with an error of its own.
+            if (string.Equals(propertyPath, "parent", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(propertyPath, "Transform.parent", StringComparison.OrdinalIgnoreCase))
+            {
+                SetParent(value);
+                return;
+            }
+
             // Try Transform first
             if (TryResolveOnComponent(_go.transform, propertyPath))
             {
@@ -186,7 +195,8 @@ namespace AkerMcp.Unity
             // The value is converted before anything is copied or recorded: a value refused only at the last step used to
             // leave the material copy on the renderer, and a step in Undo, behind the error.
             var targetType = _resolver.GetTargetType(component.GetType(), memberPath);
-            if (targetType != null) value = PropertyPathResolver.ConvertValue(value, targetType);
+            if (targetType != null)
+                value = TryObjectReference(targetType, value, out var reference) ? reference : PropertyPathResolver.ConvertValue(value, targetType);
 
             var label = UndoLabel(propertyPath);
             var recorder = new UnityChangeRecorder(label);
@@ -196,6 +206,89 @@ namespace AkerMcp.Unity
         }
 
         private string UndoLabel(string propertyPath) => $"MCP: Set {propertyPath} on {_go.name}";
+
+        private void SetParent(object? value)
+        {
+            Transform? parent = null;
+            if (value != null && !(value is string text && text.Length == 0))
+            {
+                if (!TryObjectReference(typeof(Transform), value, out var reference))
+                    throw new PropertyValueException("parent takes a scene path (\"/Props\") or null.");
+                parent = (Transform)reference!;
+            }
+            var label = UndoLabel("parent");
+            UnityUndoGroup.BeginChange(label);
+#if UNITY_EDITOR
+            UnityEditor.Undo.SetTransformParent(_go.transform, parent, label);
+#else
+            _go.transform.SetParent(parent, true);
+#endif
+        }
+
+        /// <summary>
+        /// A Unity object reference given by path, for a member typed as one: an asset ("Assets/Materials/Red.mat", the
+        /// first object of the member's type in that file, so a sprite inside a texture too) or a scene object ("/Player",
+        /// itself or its component of the member's type). Text was all a reference could be given as, and no text is a
+        /// Material: assigning a material, a prefab or a target took an execute script.
+        /// </summary>
+        private bool TryObjectReference(Type targetType, object? value, out object? reference)
+        {
+            reference = null;
+            if (!typeof(UnityEngine.Object).IsAssignableFrom(targetType) || !(value is string path)) return false;
+
+            if (path.StartsWith("Assets/", StringComparison.Ordinal) || path.StartsWith("Packages/", StringComparison.Ordinal))
+            {
+                reference = LoadAssetReference(path, targetType);
+                return true;
+            }
+
+            if (path.StartsWith("/", StringComparison.Ordinal))
+            {
+                var go = new UnitySceneGraph().GetNode(path)?.UnderlyingObject as GameObject
+                    ?? throw new PropertyValueException($"No object at '{path}'.");
+                UnityEngine.Object? found = targetType.IsInstanceOfType(go) ? go
+                    : typeof(Component).IsAssignableFrom(targetType) ? go.GetComponent(targetType)
+                    : null;
+                // Unity's own test: in the editor GetComponent answers a missing component with a "fake null" object.
+                if (found == null)
+                    throw new PropertyValueException($"'{path}' has no {targetType.Name}.");
+                // A reference from one scene into another is dropped when the scene is saved.
+                if (!Application.isPlaying && go.scene != _go.scene)
+                    throw new PropertyValueException(
+                        $"'{path}' is in the scene '{go.scene.name}' and this object in '{_go.scene.name}': Unity does not save a reference between scenes.");
+                reference = found;
+                return true;
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// The object of <paramref name="type"/> in an asset file. A file can hold several (the sprites of a sheet, the meshes
+        /// of a model): "Assets/Hero.png#Hero_Idle_0" names one, and without a name several are an error that lists them,
+        /// rather than the first one silently.
+        /// </summary>
+        private static UnityEngine.Object LoadAssetReference(string path, Type type)
+        {
+#if UNITY_EDITOR
+            var hash = path.IndexOf('#');
+            var file = hash < 0 ? path : path.Substring(0, hash);
+            var wanted = hash < 0 ? null : path.Substring(hash + 1);
+            var candidates = UnityEditor.AssetDatabase.LoadAllAssetsAtPath(file).Where(o => o != null && type.IsInstanceOfType(o)).ToList();
+            if (wanted != null)
+                return candidates.FirstOrDefault(o => o.name == wanted)
+                       ?? throw new PropertyValueException($"No {type.Name} named '{wanted}' in '{file}'" +
+                                                           (candidates.Count > 0 ? $"; it has {string.Join(", ", candidates.Take(12).Select(o => o.name))}." : "."));
+            if (candidates.Count > 1)
+            {
+                var main = UnityEditor.AssetDatabase.LoadMainAssetAtPath(file);
+                if (main != null && type.IsInstanceOfType(main)) return main;
+                throw new PropertyValueException($"'{file}' holds {candidates.Count} objects of type {type.Name}: name one with '#', " +
+                                                 $"e.g. '{file}#{candidates[0].name}' ({string.Join(", ", candidates.Take(12).Select(o => o.name))}).");
+            }
+            if (candidates.Count == 1) return candidates[0];
+#endif
+            throw new PropertyValueException($"No {type.Name} at '{path}' (search_assets finds assets by name and type).");
+        }
 
         private static readonly MethodInvoker Invoker = new MethodInvoker();
 

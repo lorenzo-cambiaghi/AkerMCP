@@ -117,6 +117,7 @@ for a colour, `{""x"": 0, ""y"": 0, ""z"": 0, ""w"": 1}` for a quaternion.
 | Change several properties, on one object or many | `set_properties` (one undo step on Unity and Stride) |
 | Read one value | `get_property` |
 | Find objects | `query` (name pattern, type, tag) |
+| Find a material, prefab, sound or other asset | `search_assets`, then `inspect` its path |
 | Create one object | `create` |
 | Add a ready-made gameplay script (movement, killzone, score) | `add_primitive` |
 | Modify many objects, generate content, reach editor APIs, create assets | `execute` |

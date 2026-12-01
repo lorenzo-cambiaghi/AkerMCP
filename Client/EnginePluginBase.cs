@@ -47,6 +47,7 @@ namespace AkerMcp.Client
         protected abstract IEngineCapabilities CreateCapabilities();
         protected abstract IMainThreadDispatcher CreateDispatcher();
         protected virtual IAssetManager? CreateAssetManager() => null;
+        protected virtual IAssetSearch? CreateAssetSearch() => null;
         protected virtual IEditorContext? CreateEditorContext() => null;
         protected virtual ICompilationSupport? CreateCompilationSupport() => null;
         protected virtual ICodeExecutor? CreateCodeExecutor() => null;
@@ -94,7 +95,8 @@ namespace AkerMcp.Client
                 CreatePlayModeController(),
                 CreateInputSimulator(),
                 CreateSoundImporter(),
-                CreateAgentConsent());
+                CreateAgentConsent(),
+                CreateAssetSearch());
 
             _discovery = new PluginDiscovery(capabilities.EngineName, capabilities.EngineVersion,
                 ProjectPathOf(editorContext));

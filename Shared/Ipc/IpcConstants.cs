@@ -38,6 +38,9 @@ namespace AkerMcp.Shared.Ipc
             /// <summary>Several set_property edits in one main-thread action and one undo step. Added within protocol 1.7: an older plugin answers "Unknown method" and the server applies the edits one by one.</summary>
             public const string SetProperties = "set_properties";
 
+            /// <summary>Find the project's assets by name and type (IAssetSearch). Added within protocol 1.7: an older plugin answers "Unknown method".</summary>
+            public const string SearchAssets = "search_assets";
+
             /// <summary>The most edits one set_properties call takes; the server refuses more before sending anything.</summary>
             public const int MaxBatchEdits = 64;
             public const string CallMethod = "call_method";

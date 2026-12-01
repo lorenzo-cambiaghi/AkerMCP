@@ -232,7 +232,10 @@ namespace AkerMcp.Shared.Reflection
                     throw new PropertyPathException($"'{member}' is null, so '{memberName}' cannot be set");
                 SetIndexed(collection, member, key, quoted, value);
                 // A struct with an indexer of its own (Vector3[0]) was changed as a copy: it goes back where it came from.
-                if (member.Length > 0 && collection.GetType().IsValueType)
+                // So does an array a property hands out: Unity's Renderer.sharedMaterials returns a new array on every
+                // read, and "sharedMaterials[0]" changed that copy and reported success. Written back through the
+                // property's setter when it has one; an array that was not a copy is the same array, set again.
+                if (member.Length > 0 && (collection.GetType().IsValueType || (collection is Array && IsWritableProperty(target.GetType(), member))))
                     SetMember(target, member, collection);
                 return;
             }
@@ -326,6 +329,8 @@ namespace AkerMcp.Shared.Reflection
             }
             return complete;
         }
+
+        private bool IsWritableProperty(Type type, string name) => _cache.GetProperty(type, name) is { CanWrite: true };
 
         private bool IsReadOnlyMember(Type type, string segment)
         {

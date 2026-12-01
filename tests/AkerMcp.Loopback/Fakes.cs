@@ -47,6 +47,7 @@ namespace AkerMcp.Loopback
         protected override IInputSimulator? CreateInputSimulator() => Input;
         protected override IAgentConsent? CreateAgentConsent() => Consent;
         protected override ISoundImporter? CreateSoundImporter() => Sound;
+        protected override IAssetSearch? CreateAssetSearch() => new FakeAssetSearch();
 
         protected override void Log(string message) => Console.Error.WriteLine("[fake] " + message);
         protected override void LogError(string message) => Console.Error.WriteLine("[fake][err] " + message);
@@ -157,6 +158,29 @@ namespace AkerMcp.Loopback
     public sealed class FakeAsset
     {
         public string Name = "";
+        public float Roughness = 0.5f;
+    }
+
+    /// <summary>Three assets, shaped like an engine's asset database: two materials and a scene.</summary>
+    public sealed class FakeAssetSearch : IAssetSearch
+    {
+        private static readonly (AssetInfo info, FakeAsset asset)[] All =
+        {
+            (new AssetInfo { Path = "Assets/Materials/Red.mat", Name = "Red", TypeName = "Material" }, new FakeAsset { Name = "Red", Roughness = 0.2f }),
+            (new AssetInfo { Path = "Assets/Materials/Blue.mat", Name = "Blue", TypeName = "Material" }, new FakeAsset { Name = "Blue" }),
+            (new AssetInfo { Path = "Assets/Scenes/Main.unity", Name = "Main", TypeName = "SceneAsset" }, new FakeAsset { Name = "Main" }),
+        };
+
+        public IReadOnlyList<AssetInfo> Search(string query, string? typeFilter, int maxResults) =>
+            All.Select(a => a.info)
+               .Where(a => (query.Length == 0 || a.Name.Contains(query, StringComparison.OrdinalIgnoreCase))
+                           && (typeFilter == null || a.TypeName == typeFilter))
+               .Take(maxResults).ToList();
+
+        // Blue comes as a view (a name → value map), as a Unity material does: inspect lists its entries.
+        public object? LoadAsset(string assetPath) => assetPath == "Assets/Materials/Blue.mat"
+            ? new Dictionary<string, object?> { ["shader"] = "Standard", ["_Glossiness"] = 0.25f }
+            : All.FirstOrDefault(a => a.info.Path == assetPath).asset;
     }
 
     public sealed class FakeProbeNode : ISceneNode

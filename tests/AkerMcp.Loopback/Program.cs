@@ -108,7 +108,9 @@ namespace AkerMcp.Loopback
             // for set_properties (about 700 characters, in 'standard' as well): eight edits are one call and one
             // undo step instead of eight round trips, or an execute script that records no undo at all.
             // 'standard' from 17,500 to 18,000 for the same tool, which left it 150 characters short of its ceiling.
-            var budget = new Dictionary<string, int> { ["core"] = 10_000, ["standard"] = 18_000, ["full"] = 34_000 };
+            // Then 18,500 and 34,500 for search_assets (about 450 characters): finding a material or a prefab took an
+            // execute script walking the asset database.
+            var budget = new Dictionary<string, int> { ["core"] = 10_000, ["standard"] = 18_500, ["full"] = 34_500 };
             foreach (var profile in new[] { "core", "standard", "full" })
             {
                 var r2 = new ToolRegistry(engine);
@@ -853,6 +855,23 @@ namespace AkerMcp.Loopback
             {
                 Check("the fetch checks (skipped: a font is cached on this machine)", true);
             }
+
+            // search_assets and inspect on an asset path, through the plugin base's wiring to the handler.
+            var materials = await Call(reg, "search_assets", new { query = "", type = "Material" });
+            var oneMaterial = await Call(reg, "search_assets", new { query = "re", max_results = 1 });
+            Check("search_assets reaches the engine's asset search: by type, by name, capped",
+                !materials.IsError && Text(materials).Contains("Assets/Materials/Red.mat") && Text(materials).Contains("Blue.mat") && !Text(materials).Contains("Main.unity")
+                && !oneMaterial.IsError && Text(oneMaterial).Contains("Red.mat") && !Text(oneMaterial).Contains("Blue"),
+                Text(materials) + " | " + Text(oneMaterial));
+            var capped = await Call(reg, "search_assets", new { type = "Material", max_results = 1 });
+            Check("a capped search says there are more", Text(capped).Contains("\"truncated\":true") && !Text(oneMaterial).Contains("\"truncated\":true"),
+                Text(capped));
+            var viewInspect = await Call(reg, "inspect", new { target = "Assets/Materials/Blue.mat" });
+            Check("an asset the engine hands over as a view is inspected by its entries (a material's shader properties)",
+                !viewInspect.IsError && Text(viewInspect).Contains("_Glossiness") && Text(viewInspect).Contains("Standard"), Text(viewInspect));
+            var assetInspect = await Call(reg, "inspect", new { target = "Assets/Materials/Red.mat" });
+            Check("inspect takes an asset path and describes the asset", !assetInspect.IsError && Text(assetInspect).Contains("Roughness")
+                && Text(assetInspect).Contains("Assets/Materials/Red.mat"), Text(assetInspect));
 
             // set_properties end to end: the loopback scene has no such objects, so nothing applies, which is an error.
             var batchMiss = await Call(reg, "set_properties", new { edits = new[] { new { object_path = "/Ghost", property_path = "x", value = 1 } } });

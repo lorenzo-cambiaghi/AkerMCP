@@ -46,8 +46,9 @@ namespace AkerMcp.Unity
             if (twin == null || !twin.CanRead || !twin.CanWrite) return memberPath;
             var rewritten = twin.Name + index + rest;
 
-            // Assigning the member itself (MeshRenderer.material = a material) replaces it: nothing to copy first.
-            if (index.Length == 0 && rest.Length == 0) return rewritten;
+            // Assigning the member itself, or one element of it (materials[1] = a material), replaces it: nothing to copy
+            // first. Copying every slot to then overwrite one left the others as copies the renderer did not need.
+            if (rest.Length == 0) return rewritten;
 
             switch (twin.GetValue(component))
             {

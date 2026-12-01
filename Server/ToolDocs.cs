@@ -60,6 +60,10 @@ namespace AkerMcp.Server
                 "{object_path, property_path, value} (at most 64), on one object or many. Each edit is " +
                 "reported, ok or its error; the others still apply.",
 
+            ["search_assets"] =
+                "Find project assets by name (glob or substring) and type ('Material', 'Prefab'). inspect " +
+                "takes an asset path; on Unity so does set_property for a reference.",
+
             ["set_property"] =
                 "Set one property by dot path (same syntax as get_property). Values: " +
                 "primitives, or JSON objects for structs: vector {\"x\":1,\"y\":2,\"z\":3}, colour " +

@@ -66,6 +66,7 @@ public static class AkerMcpEditorChecks
             Section(PathsCoverEveryLoadedScene);
             Section(QueryFindsDisabledObjectsAndRefusesUnknownTags);
             Section(PrefabModePathsStartAtThePrefab);
+            Section(AssetsAreFoundInspectedAndAssigned);
             Section(FailedWriteLeavesNoUndoStep);
         }
         catch (Exception ex)
@@ -472,6 +473,96 @@ public static class AkerMcpEditorChecks
         {
             UnityEditor.SceneManagement.StageUtility.GoToMainStage();
         }
+    }
+
+    /// <summary>
+    /// search_assets finds assets by name and type, inspect reads one by its path, and set_property assigns a reference by
+    /// path: an asset, or a scene object's component. A reference used to take an execute script.
+    /// </summary>
+    private static void AssetsAreFoundInspectedAndAssigned()
+    {
+        var red = new Material(AssetDatabase.GetBuiltinExtraResource<Material>("Default-Material.mat")) { color = Color.red };
+        AssetDatabase.CreateAsset(red, Folder + "/CheckRed.mat");
+        AssetDatabase.CreateAsset(new Material(red), Folder + "/CheckBlue.mat");
+        AssetDatabase.CreateAsset(new Material(red), Folder + "/Unrelated.mat"); // a material the glob must leave out
+        AssetDatabase.SaveAssets();
+
+        var search = new UnityAssetSearch();
+        var byName = search.Search("CheckRed", "Material", 10);
+        var byGlob = search.Search("Check*", "Material", 10);
+        Check(byName.Count == 1 && byName[0].Path == Folder + "/CheckRed.mat" && byName[0].TypeName == "Material",
+            "search_assets finds a material by name and type: " + string.Join(", ", byName.Select(a => a.Path)));
+        Check(byGlob.Any(a => a.Name == "CheckRed") && byGlob.Any(a => a.Name == "CheckBlue") && byGlob.All(a => a.TypeName == "Material" && a.Name.StartsWith("Check")) && byGlob.All(a => a.Name != "Unrelated"),
+            "a glob finds both materials, and only materials named that way: " + string.Join(", ", byGlob.Select(a => a.Path)));
+        Check(search.LoadAsset(Folder + "/CheckRed.mat") != null && search.LoadAsset(Folder + "/Settings.asset") is AkerMcpCheckAsset && search.LoadAsset("Rigidbody") == null,
+            "an asset path loads the asset (a ScriptableObject as itself); a type name does not pass for one");
+
+        var graph = new UnitySceneGraph();
+        Request(() => graph.CreateNode("Cube", "Painted2", null));
+        Request(() => graph.CreateNode("AkerMcpCheckTarget", "Referrer", null));
+        var renderer = GameObject.Find("Painted2").GetComponent<MeshRenderer>();
+        var before = renderer.sharedMaterial;
+        Request(() => Node("/Painted2").SetProperty("MeshRenderer.sharedMaterial", Folder + "/CheckRed.mat"));
+        Check(renderer.sharedMaterial == red, "set_property assigns a material by its asset path");
+        Request(() => Node("/Referrer").SetProperty("AkerMcpCheckTarget.follow", "/Painted2"));
+        Check(GameObject.Find("Referrer").GetComponent<AkerMcpCheckTarget>().follow == renderer.transform,
+            "... and a scene object's component by its scene path (a Transform field from /Painted2)");
+
+        string error = null;
+        try { Request(() => Node("/Referrer").SetProperty("AkerMcpCheckTarget.settings", Folder + "/CheckRed.mat")); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error != null && error.Contains("No AkerMcpCheckAsset"), "an asset of another type is refused, naming the type wanted: " + error);
+
+        Undo.PerformUndo();
+        Undo.PerformUndo();
+        Check(renderer.sharedMaterial == before, "Ctrl+Z takes the assignments back");
+
+        // An element of an array a property hands out as a copy: written back, not lost in the copy.
+        Request(() => Node("/Painted2").SetProperty("MeshRenderer.sharedMaterials[0]", Folder + "/CheckBlue.mat"));
+        Check(renderer.sharedMaterials[0] != null && renderer.sharedMaterials[0].name == "CheckBlue", "sharedMaterials[0] takes a material by path, and keeps it");
+
+        // A material is shown by its shader's properties, a prefab by its components.
+        var view = search.LoadAsset(Folder + "/CheckRed.mat") as IDictionary<string, object>;
+        Check(view != null && view.ContainsKey("shader") && view.Keys.Any(k => k.StartsWith("_")), "inspect shows a material by its shader and properties: " + (view == null ? "no view" : string.Join(", ", view.Keys.Take(6))));
+        Check(search.Search("*Red", "Material", 10).Any(a => a.Name == "CheckRed"), "a glob whose literal part is not at the start still finds its asset (*Red)");
+
+        // parent through Undo.SetTransformParent.
+        Request(() => Node("/Painted2").SetProperty("parent", "/Referrer"));
+        Check(renderer.transform.parent != null && renderer.transform.parent.name == "Referrer", "parent takes a scene path");
+        Undo.PerformUndo();
+        Check(renderer.transform.parent == null, "and Ctrl+Z puts the object back at the root");
+
+        // A file holding several sprites: one is named with '#', and without a name the choice is not made silently.
+        var sheet = new Texture2D(4, 4);
+        AssetDatabase.CreateAsset(sheet, Folder + "/Sheet.asset");
+        foreach (var name in new[] { "Idle", "Run" })
+        {
+            var sprite = Sprite.Create(sheet, new Rect(0, 0, 2, 2), Vector2.zero);
+            sprite.name = name;
+            AssetDatabase.AddObjectToAsset(sprite, Folder + "/Sheet.asset");
+        }
+        AssetDatabase.SaveAssets();
+        Request(() => new UnitySceneGraph().CreateNode("SpriteRenderer", "Sprited", null));
+        Request(() => Node("/Sprited").SetProperty("SpriteRenderer.sprite", Folder + "/Sheet.asset#Run"));
+        Check(GameObject.Find("Sprited").GetComponent<SpriteRenderer>().sprite?.name == "Run", "'#Run' picks that sprite out of the file");
+        error = null;
+        try { Request(() => Node("/Sprited").SetProperty("SpriteRenderer.sprite", Folder + "/Sheet.asset")); }
+        catch (Exception ex) { error = ex.Message; }
+        Check(error != null && error.Contains("#") && error.Contains("Idle"), "without '#' two sprites are an error that lists them: " + error);
+
+        // A reference into another scene is refused: Unity would drop it on save.
+        var other = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Additive);
+        try
+        {
+            var elsewhere = new GameObject("Elsewhere");
+            SceneManager.MoveGameObjectToScene(elsewhere, other);
+            SceneManager.SetActiveScene(SceneManager.GetSceneAt(0));
+            error = null;
+            try { Request(() => Node("/Referrer").SetProperty("AkerMcpCheckTarget.follow", "/Elsewhere")); }
+            catch (Exception ex) { error = ex.Message; }
+            Check(error != null && error.Contains("between scenes"), "a reference into another scene is refused: " + error);
+        }
+        finally { EditorSceneManager.CloseScene(other, removeScene: true); }
     }
 
     private static void FailedWriteLeavesNoUndoStep()

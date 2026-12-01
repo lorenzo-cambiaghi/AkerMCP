@@ -16,4 +16,5 @@ public class AkerMcpCheckTarget : MonoBehaviour
     public float speed = 1f;
     public Tuning tuning = new Tuning();
     public AkerMcpCheckAsset settings;
+    public Transform follow;
 }

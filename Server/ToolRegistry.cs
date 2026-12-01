@@ -180,6 +180,24 @@ namespace AkerMcp.Server
                 }"),
                 SetProperties);
 
+            Register("search_assets", ToolDocs.Describe("search_assets"),
+                ParseSchema(@"{
+                    ""type"": ""object"",
+                    ""properties"": {
+                        ""query"": { ""type"": ""string"" },
+                        ""type"": { ""type"": ""string"" },
+                        ""max_results"": { ""type"": ""integer"" }
+                    }
+                }"),
+                async (args, ct) =>
+                {
+                    var result = await _engine.ForwardToolCall(IpcConstants.Methods.SearchAssets, args, ct);
+                    return IsUnknownMethod(result, IpcConstants.Methods.SearchAssets)
+                        ? ToolResult.Error("The editor's AkerMCP plugin predates search_assets: update the plugin, or find assets with an execute script.")
+                        : result;
+                },
+                new ToolAnnotations { ReadOnlyHint = true });
+
             Register("call_method", ToolDocs.Describe("call_method"),
                 ParseSchema(@"{
                     ""type"": ""object"",

@@ -167,8 +167,9 @@ Not built:
 - **Builds off the editor thread.** `IBuildManager.Build` is synchronous and called on the main
   thread, so a Godot export or a Stride build holds the editor (Stride now pumps the dispatcher
   meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.
-- **New tools from the plan** — `search_assets`, `take_screenshot` with `focus_object` — and an
-  editor panel with an activity feed and a kill switch. Features, not fixes. (`set_properties` is built:
+- **New tools from the plan** — `take_screenshot` with `focus_object` — and an editor panel with an
+  activity feed and a kill switch. Features, not fixes. (`search_assets` is built: Unity checked in a 6000.6
+  editor, Godot and Stride compiled, not run. `set_properties` is built:
   one undo step on Unity, checked in a 6000.6 editor; on Stride an outer Quantum transaction, compiled
   against Game Studio, not yet run there; Godot records no `set_property` undo yet.)
 - **ImageSharp stays on 3.1.12.** 3.2.0 fixes six advisories but adds a build-time Six Labors

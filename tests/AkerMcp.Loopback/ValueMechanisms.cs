@@ -161,6 +161,11 @@ namespace AkerMcp.Loopback
                 order == "visit VmRenderer | read Material | visit material copy | visit FakeVector" && renderer.Shared.Tint.y == 0.5f,
                 order + " / " + visited);
 
+            var copying = new VmCopyingRenderer();
+            var element = Fails(() => resolver.Set(copying, "SharedMaterials[1]", new FakeAsset { Name = "Red" }));
+            check("an element of an array a property hands out as a copy is written back through the setter (Unity's sharedMaterials[1])",
+                copying.Stored[1].Name == "Red" && copying.Stored[0].Name == "A", element);
+
             var particles = new VmParticles();
             var handle = Fails(() => resolver.Set(particles, "main.startSpeed", "3"));
             check("a struct from a read-only member that is a handle onto its owner takes the write, and the call succeeds (Unity's ParticleSystem.main.startSpeed answered 'read-only' after setting it)",
@@ -579,6 +584,17 @@ namespace AkerMcp.Loopback
         public float Speed;
         public VmModule main => new VmModule(this);
         public FakeVector bounds => new FakeVector(1, 2, 3);
+    }
+
+    /// <summary>Shaped like Unity's Renderer.sharedMaterials: every read hands out a new array, every write takes one.</summary>
+    public sealed class VmCopyingRenderer
+    {
+        public FakeAsset[] Stored = { new FakeAsset { Name = "A" }, new FakeAsset { Name = "B" } };
+        public FakeAsset[] SharedMaterials
+        {
+            get => (FakeAsset[])Stored.Clone();
+            set => Stored = (FakeAsset[])value.Clone();
+        }
     }
 
     public struct VmModule

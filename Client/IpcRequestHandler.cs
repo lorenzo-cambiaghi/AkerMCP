@@ -31,6 +31,7 @@ namespace AkerMcp.Client
         private readonly IInputSimulator? _inputSimulator;
         private readonly ISoundImporter? _soundImporter;
         private readonly IAgentConsent? _agentConsent;
+        private readonly IAssetSearch? _assetSearch;
         private readonly IEngineCapabilities _capabilities;
         private readonly IMainThreadDispatcher _dispatcher;
         private readonly PropertyPathResolver _pathResolver;
@@ -84,7 +85,8 @@ namespace AkerMcp.Client
             IPlayModeController? playModeController = null,
             IInputSimulator? inputSimulator = null,
             ISoundImporter? soundImporter = null,
-            IAgentConsent? agentConsent = null)
+            IAgentConsent? agentConsent = null,
+            IAssetSearch? assetSearch = null)
         {
             _sceneGraph = sceneGraph;
             _capabilities = capabilities;
@@ -102,6 +104,7 @@ namespace AkerMcp.Client
             _inputSimulator = inputSimulator;
             _soundImporter = soundImporter;
             _agentConsent = agentConsent;
+            _assetSearch = assetSearch;
             _pathResolver = new PropertyPathResolver();
             _inspector = new ReflectionInspector();
             _methodInvoker = new MethodInvoker();
@@ -139,6 +142,7 @@ namespace AkerMcp.Client
                     IpcConstants.Methods.GetProperty => await HandleGetProperty(request, ct),
                     IpcConstants.Methods.SetProperty => await HandleSetProperty(request, ct),
                     IpcConstants.Methods.SetProperties => await HandleSetProperties(request, ct),
+                    IpcConstants.Methods.SearchAssets => await HandleSearchAssets(request, ct),
                     IpcConstants.Methods.CallMethod => await HandleCallMethod(request, ct),
                     IpcConstants.Methods.Query => await HandleQuery(request, ct),
                     IpcConstants.Methods.Create => await HandleCreate(request, ct),
@@ -420,9 +424,13 @@ namespace AkerMcp.Client
                 var node = _sceneGraph.GetNode(target);
                 if (node == null)
                 {
+                    // A type name first, then an asset path: on Stride an asset at the root of a package has a bare URL
+                    // ("Sphere", "Scene") that would otherwise shadow the type of the same name.
                     var type = _capabilities.ResolveType(target);
                     if (type != null)
                         return CapInspection(_inspector.InspectType(type, includeMethods, filter));
+                    if (!target.StartsWith("/", StringComparison.Ordinal) && _assetSearch?.LoadAsset(target) is { } asset)
+                        return CapInspection(WithWireValues(DescribeAsset(target, asset, depth, includeMethods, filter)));
                     return ErrorJson($"Object not found: {target}");
                 }
 
@@ -627,6 +635,52 @@ namespace AkerMcp.Client
                     }
                 }
                 return JsonSerializer.Serialize(new { succeeded, failed = edits.Count - succeeded, results }, _compactJsonOptions);
+            }, ct);
+        }
+
+        /// <summary>
+        /// An asset for inspect: through reflection, or, when the engine hands over a view of it (a name → value map: a
+        /// material's shader properties, a prefab's components), that view's entries as its properties.
+        /// </summary>
+        private InspectionResult DescribeAsset(string path, object asset, int depth, bool includeMethods, string? filter)
+        {
+            if (asset is IDictionary<string, object?> view)
+            {
+                var regex = string.IsNullOrEmpty(filter) ? null : new System.Text.RegularExpressions.Regex(filter!, System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+                return new InspectionResult
+                {
+                    Path = path,
+                    TypeName = "asset",
+                    Properties = view.Where(e => regex == null || regex.IsMatch(e.Key))
+                        .Select(e => new PropertyDescriptor { Name = e.Key, TypeName = e.Value?.GetType().Name ?? "null", CanRead = true, CanWrite = false, Value = e.Value })
+                        .ToList(),
+                };
+            }
+            var described = _inspector.Inspect(asset, depth, includeMethods, filter);
+            described.Path = path;
+            return described;
+        }
+
+        /// <summary>search_assets: the project's assets by name and type, from the engine's own asset database.</summary>
+        private async Task<string> HandleSearchAssets(IpcRequest request, CancellationToken ct)
+        {
+            if (_assetSearch == null)
+                throw new RequestFailure("This engine's plugin cannot search its assets.", IpcConstants.ErrorCodes.NotSupported);
+            var args = ParseArgs(request);
+            var query = args.TryGetProperty("query", out var q) && q.ValueKind == JsonValueKind.String ? q.GetString() ?? "" : "";
+            var type = args.TryGetProperty("type", out var t) && t.ValueKind == JsonValueKind.String ? t.GetString() : null;
+            var max = args.TryGetProperty("max_results", out var m) && m.ValueKind == JsonValueKind.Number && m.TryGetInt32(out var n) ? n : 50;
+            max = Math.Max(1, Math.Min(max, _config.MaxQueryResults));
+
+            return await _dispatcher.RunOnMainThread(() =>
+            {
+                // One more than asked: whether there are more is worth saying, or a capped list reads as all of them.
+                var found = _assetSearch.Search(query, string.IsNullOrWhiteSpace(type) ? null : type!.Trim(), max + 1);
+                return JsonSerializer.Serialize(new
+                {
+                    assets = found.Take(max).Select(a => new { path = a.Path, name = a.Name, type = a.TypeName }),
+                    truncated = found.Count > max,
+                }, _compactJsonOptions);
             }, ct);
         }
 

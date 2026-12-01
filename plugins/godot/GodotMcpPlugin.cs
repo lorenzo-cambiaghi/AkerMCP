@@ -58,6 +58,7 @@ namespace AkerMcp.GodotAdapter
 
         protected override IPlayModeController? CreatePlayModeController() => new GodotPlayModeController();
         protected override ISoundImporter? CreateSoundImporter() => new GodotAudioImporter();
+        protected override IAssetSearch? CreateAssetSearch() => new GodotAssetSearch();
 
         // Godot has no hook that hands a plugin the editor's console, so get_console_logs only ever
         // sees what is appended to the context's buffer. These two printed and appended nothing: the

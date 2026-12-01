@@ -44,6 +44,7 @@ namespace AkerMcp.Server
             ["get_console_logs"] = Read(),
             ["get_compile_errors"] = Read(),
             ["take_screenshot"] = Read(),
+            ["search_assets"] = Read(),
             // scene: edit (undoable)
             ["set_property"] = Edit(idempotent: true),
             ["set_properties"] = Edit(idempotent: true),
