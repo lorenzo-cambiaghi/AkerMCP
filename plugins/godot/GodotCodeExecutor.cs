@@ -78,7 +78,7 @@ namespace AkerMcp.GodotAdapter
             var text = message?.ToString() ?? "null";
             GD.Print(text);
             // And into the buffer get_console_logs reads, which GD.Print never reaches.
-            GodotMcpPlugin.AppendToConsole(LogLevel.Info, text);
+            GodotMcpPlugin.AppendPrinted(LogLevel.Info, text);
             AppendOutput(text);
         }
 

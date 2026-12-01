@@ -12,11 +12,9 @@ namespace AkerMcp.GodotAdapter
 {
     /// <summary>
     /// Editor integration: selection, scene I/O, project path and a log buffer.
-    /// Note: up to Godot 4.4 there is no global log-capture hook (unlike Unity's
-    /// <c>Application.logMessageReceived</c>; <c>OS.AddLogger</c> only arrives in 4.5), so the
-    /// console buffer only holds messages routed through <see cref="Log"/> / <see cref="Append"/>:
-    /// the plugin's own output (<see cref="GodotMcpPlugin"/>'s Log/LogError) and <c>Log()</c>
-    /// calls from `execute` scripts. Engine errors and a bare <c>GD.Print</c> never reach it.
+    /// The buffer holds the running game's console (through the debugger, <see cref="GodotDebuggerBridge"/>) and, from
+    /// Godot 4.5, the editor's own (<see cref="GodotEditorLogger"/>, <c>OS.AddLogger</c>). On 4.4, which has no such hook,
+    /// the editor's side is only what the plugin appends: its own output and <c>Log()</c> calls from `execute` scripts.
     /// </summary>
     public class GodotEditorContext : IEditorContext
     {
@@ -70,7 +68,7 @@ namespace AkerMcp.GodotAdapter
                 case LogLevel.Error: GD.PushError(message); break;
                 default: GD.Print($"[AkerMcp] {message}"); break;
             }
-            Append(level, message);
+            GodotMcpPlugin.AppendPrinted(level, message);
         }
 
         public void Append(LogLevel level, string message)

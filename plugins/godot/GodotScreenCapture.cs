@@ -1,25 +1,47 @@
 #if TOOLS
 #nullable enable
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Godot;
 using AkerMcp.Shared.Abstraction;
 
 namespace AkerMcp.GodotAdapter
 {
     /// <summary>
-    /// Captures the editor's viewport render buffer. Called on the main thread by
-    /// the IPC handler. If it returns null, the server falls back to OS-level
-    /// window capture (Windows PrintWindow / macOS Quartz).
+    /// Captures the editor's viewport render buffer, or, while a game runs, the game's own frame. Called by the IPC
+    /// handler: <see cref="CaptureViewAsync"/> off the main thread, <see cref="CaptureView"/> on it. If both return null,
+    /// the server falls back to OS-level window capture (Windows PrintWindow / macOS Quartz).
     /// </summary>
-    public class GodotScreenCapture : IScreenCapture
+    public class GodotScreenCapture : IScreenCapture, IAsyncScreenCapture
     {
+        private readonly IMainThreadDispatcher _main;
+
+        public GodotScreenCapture(IMainThreadDispatcher main) => _main = main;
+
+        /// <summary>
+        /// The running game's view, as the game draws it: asked of the game through the debugger (Godot 4.5+), so it is
+        /// right whether the game is embedded in the editor's Game view (where no window of its own can be captured) or
+        /// in a window of its own, and whatever covers that window. Null for any other view, or with no game.
+        /// </summary>
+        public async Task<(byte[] bytes, string contentType)?> CaptureViewAsync(string viewType, CancellationToken ct)
+        {
+            if (!string.Equals(viewType, "game", StringComparison.OrdinalIgnoreCase)) return null;
+            var bridge = GodotDebuggerBridge.Current;
+            if (bridge == null) return null;
+            var png = await bridge.CaptureGameAsync(_main, ct).ConfigureAwait(false);
+            return png is { Length: > 0 } ? (png, "image/png") : null;
+        }
+
         public (byte[] bytes, string contentType)? CaptureView(string viewType)
         {
             var editor = EditorInterface.Singleton;
             var view = (viewType ?? "scene").ToLowerInvariant();
 
-            // A running game lives in its own process and window; the editor viewport keeps showing
-            // the edited scene. Answering "game" with it handed the model a picture of the wrong
-            // thing, labelled as the game. Null sends the server to its OS-level capture instead.
+            // A running game lives in its own process; the editor viewport keeps showing the edited
+            // scene. Answering "game" with it handed the model a picture of the wrong thing, labelled
+            // as the game. Here only when the game could not be asked (Godot 4.4): null sends the
+            // server to its OS-level capture of the game's window.
             if (view == "game" && editor.IsPlayingScene())
                 return null;
 

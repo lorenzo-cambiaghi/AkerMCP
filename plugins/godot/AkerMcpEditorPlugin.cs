@@ -17,6 +17,11 @@ namespace AkerMcp.GodotAdapter
         {
             SetProcess(true);
             GodotMcpPlugin.Instance.Start();
+#if GODOT4_5_OR_GREATER
+            GodotEditorLogger.Install();
+#endif
+            // The running game, through the editor's debugger: pause, step, its own frame, its console.
+            GodotDebuggerBridge.Install(this);
             GD.Print("[AkerMcp] Editor plugin enabled.");
         }
 
@@ -28,7 +33,12 @@ namespace AkerMcp.GodotAdapter
 
         public override void _ExitTree()
         {
-            // Called on disable and before every C# assembly reload (rebuild).
+            // Called on disable and before every C# assembly reload (rebuild): nothing of this assembly may stay
+            // registered with the editor past it.
+            GodotDebuggerBridge.Uninstall(this);
+#if GODOT4_5_OR_GREATER
+            GodotEditorLogger.Uninstall();
+#endif
             GodotMcpPlugin.Instance.Stop();
             GD.Print("[AkerMcp] Editor plugin disabled.");
         }

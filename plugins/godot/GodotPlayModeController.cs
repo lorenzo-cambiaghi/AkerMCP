@@ -1,27 +1,41 @@
 #if TOOLS
 #nullable enable
+using System;
+using System.Threading;
+using System.Threading.Tasks;
 using Godot;
 using AkerMcp.Shared.Abstraction;
 
 namespace AkerMcp.GodotAdapter
 {
     /// <summary>
-    /// Godot play control via EditorInterface. Running a scene launches the game in a
-    /// SEPARATE OS process/window, so pause/step from the editor aren't available, and
-    /// the live game must be screenshotted with capture_window (the editor viewport
-    /// won't show it). Called on the main thread (dispatched by the IPC handler).
+    /// Godot play control. Running a scene launches the game in a process of its own (embedded in the Game view, or a
+    /// window of its own); the editor starts and stops it through EditorInterface, and pauses and steps it through the
+    /// debugger connection (<see cref="GodotDebuggerBridge"/>): the Game view's suspend and next-frame, which freeze the
+    /// game's processing and physics and let one frame through at a time.
+    /// <para>
+    /// Start, stop and the state are dispatched to the main thread; pause and step are called off it
+    /// (<see cref="IAsyncPlayModeController"/>), because the game answers through the main thread.
+    /// </para>
     /// </summary>
-    public sealed class GodotPlayModeController : IPlayModeController
+    public sealed class GodotPlayModeController : IPlayModeController, IAsyncPlayModeController
     {
+        private readonly IMainThreadDispatcher _main;
+
+        public GodotPlayModeController(IMainThreadDispatcher main) => _main = main;
+
         public PlayState GetState()
         {
             bool playing = EditorInterface.Singleton.IsPlayingScene();
+            var (_, atBreakpoint, suspended) = GodotDebuggerBridge.Current?.Status() ?? (false, false, false);
             return new PlayState
             {
                 IsPlaying = playing,
+                IsPaused = playing && (suspended || atBreakpoint),
                 WindowTitle = playing ? GameWindowTitle() : null,
-                Note = playing
-                    ? "The game runs in a separate window — screenshot it with capture_window (by its title)."
+                Note = !playing ? null
+                    : atBreakpoint ? "The game stands at a breakpoint in the debugger; it runs again when continued there."
+                    : suspended ? "Suspended (the Game view's suspend): play_step runs it a frame at a time, set_play_pause false resumes it."
                     : null
             };
         }
@@ -40,7 +54,7 @@ namespace AkerMcp.GodotAdapter
                 WindowTitle = playing ? GameWindowTitle() : null,
                 Error = playing ? null : "Nothing started — is a runnable scene currently open/edited?",
                 Note = playing
-                    ? "Running the current scene in a SEPARATE window. capture_sequence/send_input auto-route to it now."
+                    ? "The game runs in a process of its own. take_screenshot view 'game' is its own frame; set_play_pause and play_step freeze and step it."
                     : null
             };
         }
@@ -65,19 +79,57 @@ namespace AkerMcp.GodotAdapter
             return new PlayState { IsPlaying = false };
         }
 
+        public async Task<PlayState> SetPausedAsync(bool paused, CancellationToken ct)
+        {
+            var bridge = GodotDebuggerBridge.Current;
+            if (bridge == null) return SetPaused(paused);
+            var refusal = await RefusalAsync(bridge, ct).ConfigureAwait(false);
+            if (refusal != null) return refusal;
+            await bridge.SetSuspendedAsync(_main, paused, ct).ConfigureAwait(false);
+            return await _main.RunOnMainThread(GetState, ct).ConfigureAwait(false);
+        }
+
+        public async Task<PlayState> StepAsync(int frames, CancellationToken ct)
+        {
+            var bridge = GodotDebuggerBridge.Current;
+            if (bridge == null) return Step(frames);
+            var refusal = await RefusalAsync(bridge, ct).ConfigureAwait(false);
+            if (refusal != null) return refusal;
+            frames = Math.Max(1, frames);
+            // A step is of a frozen game: one running is suspended first, as the Game view's next-frame needs.
+            var (_, _, suspended) = await _main.RunOnMainThread(bridge.Status, ct).ConfigureAwait(false);
+            if (!suspended) await bridge.SetSuspendedAsync(_main, true, ct).ConfigureAwait(false);
+            await bridge.StepAsync(_main, frames, ct).ConfigureAwait(false);
+            var state = await _main.RunOnMainThread(GetState, ct).ConfigureAwait(false);
+            if (!GodotDebuggerBridge.AnswersWithIds)
+                state.Note = $"Godot before 4.5 answers no request a step can wait on: each of the {frames} frame(s) was given 100 ms, not confirmed.";
+            return state;
+        }
+
+        // Nothing to pause without a game, and a game at a breakpoint answers nothing until it is continued.
+        private async Task<PlayState?> RefusalAsync(GodotDebuggerBridge bridge, CancellationToken ct)
+        {
+            var (running, atBreakpoint, _) = await _main.RunOnMainThread(bridge.Status, ct).ConfigureAwait(false);
+            if (!running)
+                return new PlayState { IsPlaying = false, Error = "No game is running: enter_play first." };
+            if (atBreakpoint)
+                return new PlayState
+                {
+                    IsPlaying = true, IsPaused = true,
+                    Error = "The game stands at a breakpoint in the debugger: it answers nothing until it is continued there."
+                };
+            return null;
+        }
+
+        // Without the debugger bridge (it is registered by the editor plugin): nothing to reach the game with.
         public PlayState SetPaused(bool paused) => new PlayState
         {
             Supported = false,
             IsPlaying = EditorInterface.Singleton.IsPlayingScene(),
-            Error = "Godot runs the game in a separate process; pause/resume from the editor isn't available."
+            Error = "The debugger bridge is not registered: the AkerMcp editor plugin is not enabled."
         };
 
-        public PlayState Step(int frames) => new PlayState
-        {
-            Supported = false,
-            IsPlaying = EditorInterface.Singleton.IsPlayingScene(),
-            Error = "Frame stepping isn't available for Godot's separate game process."
-        };
+        public PlayState Step(int frames) => SetPaused(true);
     }
 }
 #endif

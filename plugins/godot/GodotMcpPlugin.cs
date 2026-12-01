@@ -48,7 +48,7 @@ namespace AkerMcp.GodotAdapter
         // before this in the IpcRequestHandler constructor argument list.
         protected override ICodeExecutor? CreateCodeExecutor() => new GodotCodeExecutor(_dispatcher!);
 
-        protected override IScreenCapture? CreateScreenCapture() => new GodotScreenCapture();
+        protected override IScreenCapture? CreateScreenCapture() => new GodotScreenCapture(_dispatcher!);
 
         protected override IBuildManager? CreateBuildManager() => new GodotBuildManager(_dispatcher);
 
@@ -56,24 +56,34 @@ namespace AkerMcp.GodotAdapter
 
         protected override ISceneManager? CreateSceneManager() => new GodotSceneManager();
 
-        protected override IPlayModeController? CreatePlayModeController() => new GodotPlayModeController();
+        protected override IPlayModeController? CreatePlayModeController() => new GodotPlayModeController(_dispatcher!);
         protected override ISoundImporter? CreateSoundImporter() => new GodotAudioImporter();
         protected override IAssetSearch? CreateAssetSearch() => new GodotAssetSearch();
 
-        // Godot has no hook that hands a plugin the editor's console, so get_console_logs only ever
-        // sees what is appended to the context's buffer. These two printed and appended nothing: the
-        // buffer stayed empty for the plugin's whole life, and get_console_logs answered "no entries"
-        // even right after a pipe error had been printed.
+        // Before Godot 4.5 no hook hands a plugin the editor's console, so get_console_logs only sees what
+        // is appended to the context's buffer: what prints here appends too. From 4.5 the editor's logger
+        // (GodotEditorLogger) catches the print itself, and appending as well would show each line twice.
         protected override void Log(string message)
         {
             GD.Print($"[AkerMcp] {message}");
-            _editorContext?.Append(LogLevel.Info, message);
+            AppendPrinted(LogLevel.Info, message);
         }
 
         protected override void LogError(string message)
         {
             GD.PrintErr($"[AkerMcp] {message}");
-            _editorContext?.Append(LogLevel.Error, message);
+            AppendPrinted(LogLevel.Error, message);
+        }
+
+        /// <summary>
+        /// For a line that was also printed: appended unless the editor's logger already took it from the print (4.5+).
+        /// </summary>
+        internal static void AppendPrinted(LogLevel level, string message)
+        {
+#if GODOT4_5_OR_GREATER
+            if (GodotEditorLogger.Installed) return;
+#endif
+            AppendToConsole(level, message);
         }
 
         /// <summary>
