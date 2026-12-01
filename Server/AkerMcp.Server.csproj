@@ -26,12 +26,14 @@
   </PropertyGroup>
   <ItemGroup>
     <!-- System.Drawing.Common is kept for the Windows-only OS-level capture
-         path (PrintWindow + GDI+). Cross-platform output normalization is
-         done by ImageSharp, which is pure-managed and works on all OSes. -->
+         path (PrintWindow + GDI+). The PNG and JPEG codecs are StbImageSharp
+         and StbImageWriteSharp (public domain, pure managed, no native
+         library, no licence key); resizing and the sprites' vector drawing are
+         the server's own (Raster.cs). -->
     <PackageReference Include="MeltySynth" Version="2.4.1" />
-    <PackageReference Include="SixLabors.ImageSharp.Drawing" Version="2.1.6" />
+    <PackageReference Include="StbImageSharp" Version="2.30.16" />
+    <PackageReference Include="StbImageWriteSharp" Version="1.16.7" />
     <PackageReference Include="System.Drawing.Common" Version="8.0.0" />
-    <PackageReference Include="SixLabors.ImageSharp" Version="3.1.12" />
     <ProjectReference Include="..\Shared\AkerMcp.Shared.csproj" />
     <ProjectReference Include="..\Client\AkerMcp.Client.csproj" />
   </ItemGroup>

@@ -452,7 +452,7 @@ namespace AkerMcp.Server
                     return (null, captureError ?? "OS-level capture failed.");
             }
 
-            // Normalize: resize + JPEG. Cross-platform via ImageSharp.
+            // Normalize: resize + JPEG, pure managed on every OS (ImageProcessor).
             try
             {
                 return (ImageProcessor.NormalizeToJpeg(rawImage), null);

@@ -212,7 +212,7 @@ The tool follows a **hybrid capture strategy** that prefers quality but always s
    - **macOS**: Quartz `CGWindowListCreateImage` via `CoreGraphics.framework` + `ImageIO.framework`. Window discovery: enumerates on-screen windows owned by the engine PID; among those, prefers any whose title contains the engine name (anywhere; it matches both "Unity 6000…" and "… Godot Engine") and within that subset picks the largest by area. If no title contains the engine name, falls back to the largest PID-owned window
    - **Linux**: not implemented; the engine adapter must implement `IScreenCapture`
 
-Output is automatically (cross-platform via ImageSharp):
+Output is automatically (pure managed on every OS: StbImageSharp and StbImageWriteSharp for the codecs, the resize the server's own):
 - **Resized** to a maximum of 1920px on the longest side
 - **Re-encoded as JPEG** (quality 85)
 

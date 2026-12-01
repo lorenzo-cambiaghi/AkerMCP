@@ -323,8 +323,8 @@ namespace AkerMcp.Loopback
         }
     }
 
-    // Returns a real 16x16 PNG (built with ImageSharp, the same lib the server decodes with)
-    // so the server's ImageProcessor.NormalizeToJpeg can decode + re-encode it.
+    // Returns a real 16x16 PNG (written with the server's own codec, Codecs.EncodePng)
+    // so the server's ImageProcessor.NormalizeToJpeg can decode + re-encode it (written with the server's own codec).
     /// <summary>A build that runs until it is cancelled, as a long export would: where it ran, and whether it was told to stop.</summary>
     public sealed class FakeAsyncBuild : IBuildManager, IAsyncBuildManager
     {
@@ -431,11 +431,9 @@ namespace AkerMcp.Loopback
 
         private static byte[] MakePng()
         {
-            using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(
-                16, 16, new SixLabors.ImageSharp.PixelFormats.Rgba32(200, 60, 60, 255));
-            using var ms = new System.IO.MemoryStream();
-            img.Save(ms, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
-            return ms.ToArray();
+            var rgba = new byte[16 * 16 * 4];
+            for (int i = 0; i < rgba.Length; i += 4) { rgba[i] = 200; rgba[i + 1] = 60; rgba[i + 2] = 60; rgba[i + 3] = 255; }
+            return AkerMcp.Server.Codecs.EncodePng(rgba, 16, 16);
         }
     }
 }

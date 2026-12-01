@@ -577,10 +577,9 @@ namespace AkerMcp.Loopback
 
             private static byte[] TinyPng()
             {
-                using var img = new SixLabors.ImageSharp.Image<SixLabors.ImageSharp.PixelFormats.Rgba32>(4, 4, new SixLabors.ImageSharp.PixelFormats.Rgba32(10, 200, 10, 255));
-                using var ms = new System.IO.MemoryStream();
-                img.Save(ms, new SixLabors.ImageSharp.Formats.Png.PngEncoder());
-                return ms.ToArray();
+                var rgba = new byte[4 * 4 * 4];
+                for (int i = 0; i < rgba.Length; i += 4) { rgba[i] = 10; rgba[i + 1] = 200; rgba[i + 2] = 10; rgba[i + 3] = 255; }
+                return AkerMcp.Server.Codecs.EncodePng(rgba, 4, 4);
             }
         }
     }

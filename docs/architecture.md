@@ -161,8 +161,9 @@ AkerMCP/
 │   ├── ResourceRegistry.cs              6 resources, incl. the aker://guide playbook
 │   ├── EngineConnection.cs              IPC client to engine plugin
 │   ├── StdioTransport.cs                stdin/stdout transport
-│   ├── ImageProcessor.cs                Resize + JPEG normalization (cross-platform via ImageSharp)
-│   ├── SpriteRasterizer.cs              shape-spec → RGBA PNG (pure-managed ImageSharp.Drawing) for create_sprite
+│   ├── ImageProcessor.cs                Resize + JPEG normalization (StbImageSharp/StbImageWriteSharp codecs)
+│   ├── SpriteRasterizer.cs              shape-spec → RGBA PNG for create_sprite, drawn by Raster.cs
+│   ├── Raster.cs                        the server's own anti-aliased fill, strokes, gradients, area resize; PNG/JPEG I/O
 │   └── Platform/                        OS-level window capture
 │       ├── IPlatformScreenCapture.cs    Common interface
 │       ├── PlatformScreenCapture.cs     Runtime OS-based factory

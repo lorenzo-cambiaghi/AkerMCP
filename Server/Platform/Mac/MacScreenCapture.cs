@@ -313,7 +313,7 @@ namespace AkerMcp.Server.Platform.Mac
 
             // NominalResolution captures at the window's logical size (1x), not the
             // native pixel size. On Retina (2x/3x) BestResolution would capture 4-9x
-            // more pixels than our 1920px output target, then ImageSharp would have
+            // more pixels than our 1920px output target, then the normaliser would have
             // to downscale them — pure waste.
             using var image = new CGImageHandle(CGWindowListCreateImage(
                 CGRect.Null,

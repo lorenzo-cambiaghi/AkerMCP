@@ -8,11 +8,6 @@ using System.Threading;
 using AkerMcp.Server;
 using AkerMcp.Server.Platform;
 using AkerMcp.Server.Platform.Windows;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.Metadata.Profiles.Icc;
-using SixLabors.ImageSharp.PixelFormats;
 
 namespace AkerMcp.Loopback
 {
@@ -27,6 +22,7 @@ namespace AkerMcp.Loopback
         public static void Run(Action<string, bool, string?> check)
         {
             Sprites(check);
+            Raster(check);
             PathData(check);
             Waves(check);
             Scores(check);
@@ -43,7 +39,7 @@ namespace AkerMcp.Loopback
                 "{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"fill\":\"rgb(0, 128, 255)\"}," +
                 "{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"fill\":\"rgba(0,0,0,0.5)\"}," +
                 "{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":1,\"h\":1,\"fill\":\"transparent\",\"stroke\":\"#00ff00\"}]}", 8);
-            var centre = colours.image?[4, 4] ?? default;
+            var centre = colours.image?.At(4, 4) ?? default;
             check("create_sprite takes CSS names, rgb()/rgba() and none/transparent, and a name paints its colour",
                 colours.error == null && centre.R > 200 && centre.G < 40 && centre.B < 40 && centre.A > 200,
                 colours.error ?? centre.ToString());
@@ -74,24 +70,87 @@ namespace AkerMcp.Loopback
                 && degenerate.Contains("shape 2 (polygon)") && degenerate.Contains("point 0"), degenerate);
         }
 
+        /// <summary>A decoded RGBA image, read by pixel.</summary>
+        private sealed class Pixels
+        {
+            public readonly byte[] Rgba;
+            public readonly int Width, Height;
+            public Pixels(byte[] rgba, int width, int height) { Rgba = rgba; Width = width; Height = height; }
+            public Rgba At(int x, int y) { int i = (y * Width + x) * 4; return new Rgba(Rgba[i], Rgba[i + 1], Rgba[i + 2], Rgba[i + 3]); }
+        }
+
         /// <summary>The rendered sprite, or the error it was refused with.</summary>
-        private static (Image<Rgba32>? image, string? error) Sprite(string spec, int size)
+        private static (Pixels? image, string? error) Sprite(string spec, int size)
         {
             try
             {
                 var png = SpriteRasterizer.RenderToPng(Parse(spec), size, size);
-                return (Image.Load<Rgba32>(png), null);
+                var (rgba, w, h) = Codecs.DecodePngOrJpeg(png);
+                return (new Pixels(rgba, w, h), null);
             }
             catch (Exception ex) { return (null, ex.Message); }
         }
 
-        private static int Opaque(Image<Rgba32> image)
+        private static int Opaque(Pixels image, int threshold = 0)
         {
             int n = 0;
             for (int y = 0; y < image.Height; y++)
                 for (int x = 0; x < image.Width; x++)
-                    if (image[x, y].A > 0) n++;
+                    if (image.At(x, y).A > threshold) n++;
             return n;
+        }
+
+        // ---- The sprites' raster: the geometry a spec means, not how it looks ----
+        // Contracts of the drawing, each one a way the spec's words could be misread: a radius drawn as a diameter (as the
+        // ImageSharp code did, every circle at half its size), a hole filled in, a stroke darker at its joins, a gradient
+        // that does not reach its stops, a capture shrunk by dropping pixels, a decoder handed a size it cannot hold.
+        private static void Raster(Action<string, bool, string?> check)
+        {
+            var circle = Sprite("{\"width\":64,\"height\":64,\"shapes\":[{\"type\":\"circle\",\"cx\":32,\"cy\":32,\"r\":26,\"fill\":\"#000\"}]}", 64);
+            int covered = circle.image == null ? 0 : Opaque(circle.image, 127);
+            double expected = Math.PI * 26 * 26;
+            check("a circle's r is its radius: r 26 covers about pi*26^2 pixels, not a quarter of that",
+                circle.error == null && Math.Abs(covered - expected) < expected * 0.03, circle.error ?? $"{covered} pixels, {expected:0} expected");
+
+            var donut = Sprite("{\"width\":64,\"height\":64,\"shapes\":[{\"type\":\"path\",\"fill\":\"#000\",\"d\":" +
+                "\"M4 4 H60 V60 H4 Z M20 20 H44 V44 H20 Z\"}]}", 64);
+            check("a path's inner subpath is a hole (even-odd), wound the same way as the outer one",
+                donut.error == null && donut.image!.At(32, 32).A == 0 && donut.image.At(10, 32).A == 255, donut.error);
+
+            var zigzag = Sprite("{\"width\":64,\"height\":64,\"shapes\":[{\"type\":\"polyline\",\"points\":[[4,56],[16,8],[28,56],[40,8],[52,56]]," +
+                "\"stroke\":\"rgba(0,0,0,0.5)\",\"strokeWidth\":6}]}", 64);
+            int darkest = 0;
+            if (zigzag.image != null)
+                for (int y = 0; y < 64; y++) for (int x = 0; x < 64; x++) darkest = Math.Max(darkest, zigzag.image.At(x, y).A);
+            check("a half-transparent stroke is painted once where its pieces overlap: no join is darker than the line",
+                zigzag.error == null && darkest is >= 120 and <= 135, zigzag.error ?? $"alpha up to {darkest}");
+
+            var gradient = Sprite("{\"width\":64,\"height\":8,\"shapes\":[{\"type\":\"rect\",\"x\":0,\"y\":0,\"w\":64,\"h\":8," +
+                "\"fill\":{\"gradient\":\"linear\",\"x1\":0,\"y1\":0,\"x2\":64,\"y2\":0,\"stops\":[{\"offset\":0,\"color\":\"#ff0000\"},{\"offset\":1,\"color\":\"#0000ff\"}]}}]}", 64);
+            var left = gradient.image?.At(0, 32) ?? default;
+            var right = gradient.image?.At(63, 32) ?? default;
+            check("a linear gradient runs from its first stop to its last along x1,y1 to x2,y2",
+                gradient.error == null && left.R > 240 && left.B < 15 && right.B > 240 && right.R < 15, gradient.error ?? $"{left} .. {right}");
+
+            // Shrinking averages: a one-pixel checkerboard of black and white halves to grey, not to one of the two.
+            var board = new byte[8 * 8 * 4];
+            for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++)
+            {
+                byte v = (x + y) % 2 == 0 ? (byte)0 : (byte)255;
+                int i = (y * 8 + x) * 4; board[i] = v; board[i + 1] = v; board[i + 2] = v; board[i + 3] = 255;
+            }
+            var halved = Resampler.ToBytes(Resampler.Area(Resampler.FromBytes(board), 8, 8, 4, 4));
+            check("shrinking averages the pixels each one covers: a checkerboard halves to grey",
+                halved.Where((b, i) => i % 4 != 3).All(b => b is >= 126 and <= 129), string.Join(",", halved.Take(8)));
+
+            // A PNG whose header claims 20000 x 10: refused from the header, before it is decoded. (At 20000 x 20000 the
+            // decoder refuses it itself, from the same header.)
+            var huge = Codecs.EncodePng(new byte[4 * 4], 2, 2);
+            huge[16] = 0; huge[17] = 0; huge[18] = 0x4E; huge[19] = 0x20;   // IHDR width, big-endian: 20000
+            huge[20] = 0; huge[21] = 0; huge[22] = 0; huge[23] = 10;        // height
+            var tooLarge = Fails(() => Codecs.DecodePngOrJpeg(huge));
+            check("a capture larger than 16384 on a side is refused from its header, before decoding",
+                tooLarge.Contains("20000x10") && tooLarge.Contains("16384"), tooLarge);
         }
 
         // ---- SVG path data: the number grammar and where a subpath starts ----
@@ -113,7 +172,7 @@ namespace AkerMcp.Loopback
             List<bool>? closed = null;
             try
             {
-                closed = SpriteRasterizer.BuildPathData("M2 2 H10 V10 Z H20 V20 Z").Flatten().Select(p => p.IsClosed).ToList();
+                closed = SpriteRasterizer.BuildPathData("M2 2 H10 V10 Z H20 V20 Z").Figures.Select(f => f.IsClosed).ToList();
             }
             catch (Exception ex) { subpathError = ex.Message; }
             check("after Z, H and V start a new subpath, and its own Z closes it",
@@ -274,26 +333,21 @@ namespace AkerMcp.Loopback
         // ---- Captures: only the formats a capture arrives in are decoded ----
         private static void Captures(Action<string, bool, string?> check)
         {
-            // The head of a little-endian TIFF: ImageSharp 3.1's TIFF decoder has published
-            // advisories, and a capture never arrives as one.
+            // The head of a little-endian TIFF: a capture never arrives as one, and no decoder but
+            // PNG's and JPEG's is ever reached.
             var tiff = new byte[] { 0x49, 0x49, 0x2A, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00 };
             var refused = Fails(() => ImageProcessor.Normalize(tiff));
             check("a TIFF handed to the capture normaliser is refused before any TIFF decoder sees it",
                 refused.Contains("neither PNG nor JPEG") && refused.Contains("49492A00"), refused);
 
-            // An embedded ICC profile is never read: the remaining ICC advisory sits behind a parsed
-            // profile, and a capture that carries none cannot reach it, now or after a change here.
+            // An embedded ICC profile is not carried into what the client gets: a capture's metadata is
+            // never read, and the JPEG written has none.
             var profile = new byte[132];
             profile[3] = 132;                                    // size, big-endian
             Encoding.ASCII.GetBytes("acsp").CopyTo(profile, 36); // the signature every profile carries
-            byte[] png;
-            using (var source = new Image<Rgba32>(4, 4, new Rgba32(10, 20, 30, 255)))
-            {
-                source.Metadata.IccProfile = new IccProfile(profile);
-                using var ms = new MemoryStream();
-                source.Save(ms, new PngEncoder());
-                png = ms.ToArray();
-            }
+            var solid = new byte[4 * 4 * 4];
+            for (int i = 0; i < solid.Length; i += 4) { solid[i] = 10; solid[i + 1] = 20; solid[i + 2] = 30; solid[i + 3] = 255; }
+            var png = WithIccProfile(Codecs.EncodePng(solid, 4, 4), profile);
             bool carried = Contains(png, "iCCP");
             string? normaliseError = null;
             byte[] jpeg = Array.Empty<byte>();
@@ -302,6 +356,35 @@ namespace AkerMcp.Loopback
             check("an ICC profile in a capture is not carried into the delivered JPEG",
                 carried && normaliseError == null && jpeg.Length > 0 && !Contains(jpeg, "ICC_PROFILE"),
                 normaliseError ?? $"source carried iCCP: {carried}, output carries ICC_PROFILE: {Contains(jpeg, "ICC_PROFILE")}");
+        }
+
+        /// <summary>The PNG with an iCCP chunk (the profile, zlib-compressed) after its IHDR.</summary>
+        private static byte[] WithIccProfile(byte[] png, byte[] profile)
+        {
+            using var compressed = new MemoryStream();
+            using (var z = new System.IO.Compression.ZLibStream(compressed, System.IO.Compression.CompressionLevel.Optimal, leaveOpen: true))
+                z.Write(profile);
+            var body = new List<byte>(Encoding.ASCII.GetBytes("iCCPsRGB\0\0"));
+            body.AddRange(compressed.ToArray());
+            var chunk = new List<byte>();
+            int length = body.Count - 4;
+            chunk.AddRange(new[] { (byte)(length >> 24), (byte)(length >> 16), (byte)(length >> 8), (byte)length });
+            chunk.AddRange(body);
+            uint crc = Crc32(body.ToArray());
+            chunk.AddRange(new[] { (byte)(crc >> 24), (byte)(crc >> 16), (byte)(crc >> 8), (byte)crc });
+            const int afterIhdr = 8 + 25; // signature, then IHDR: length, type, 13 bytes, CRC
+            return png.Take(afterIhdr).Concat(chunk).Concat(png.Skip(afterIhdr)).ToArray();
+        }
+
+        private static uint Crc32(byte[] data)
+        {
+            uint crc = 0xFFFFFFFF;
+            foreach (var b in data)
+            {
+                crc ^= b;
+                for (int k = 0; k < 8; k++) crc = (crc & 1) != 0 ? (crc >> 1) ^ 0xEDB88320 : crc >> 1;
+            }
+            return ~crc;
         }
 
         private static bool Contains(byte[] haystack, string ascii)

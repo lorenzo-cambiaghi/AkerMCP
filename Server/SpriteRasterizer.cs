@@ -5,18 +5,13 @@ using System.IO;
 using System.Linq;
 using System.Numerics;
 using System.Text.Json;
-using SixLabors.ImageSharp;
-using SixLabors.ImageSharp.Drawing;
-using SixLabors.ImageSharp.Drawing.Processing;
-using SixLabors.ImageSharp.Formats.Png;
-using SixLabors.ImageSharp.PixelFormats;
-using SixLabors.ImageSharp.Processing;
 
 namespace AkerMcp.Server
 {
     /// <summary>
     /// Renders a flat-geometric "shape-spec" (emitted by the AI) into a PNG sprite
-    /// with transparency, entirely server-side and pure-managed (ImageSharp.Drawing).
+    /// with transparency, entirely server-side and pure-managed (Raster.cs: the drawing is the server's own, the PNG
+    /// encoder StbImageWriteSharp's).
     /// This is engine-agnostic: the engine receives a ready raster, so it never needs
     /// SVG/vector support of its own.
     ///
@@ -93,7 +88,7 @@ namespace AkerMcp.Server
 
             // Every shape is built — and every problem found — before a pixel is drawn.
             var problems = new List<string>();
-            Color? background = null;
+            Rgba? background = null;
             if (spec.TryGetProperty("background", out var bgEl))
             {
                 try { background = ParseColorValue(bgEl, 1.0, "background"); }
@@ -133,45 +128,27 @@ namespace AkerMcp.Server
                 throw new ArgumentException($"The shape-spec has problems: {shown}{more}.");
             }
 
-            using var image = new Image<Rgba32>(renderW, renderH, Color.Transparent);
-
-            // Antialiasing is on by default; SSAA on top gives crisp vector-like edges.
-            var drawOpts = new DrawingOptions
+            // Anti-aliased edges, and supersampling on top: drawn at up to four times the size, then averaged down.
+            var canvas = new Canvas(renderW, renderH);
+            if (background is Rgba bg) canvas.Clear(bg);
+            foreach (var op in ops)
             {
-                GraphicsOptions = new GraphicsOptions { Antialias = true }
-            };
-
-            image.Mutate(ctx =>
-            {
-                if (background is Color bg) ctx.Fill(bg);
-                foreach (var op in ops)
+                var outline = op.Path.Flatten(transform);
+                // Even-odd, as ImageSharp filled them: a path's inner subpath is a hole whichever way it is wound.
+                if (op.Fill != null) canvas.Fill(outline, op.Fill, nonZero: false);
+                if (op.Stroke != null)
                 {
-                    if (op.Fill != null) ctx.Fill(drawOpts, op.Fill, op.Path);
-                    if (op.Stroke != null) ctx.Draw(drawOpts, op.Stroke, op.Path);
+                    // A stroke's pieces overlap at every join: filled together, non-zero, so it is painted once.
+                    var pieces = new List<Polyline>();
+                    foreach (var line in outline) pieces.AddRange(Stroker.Stroke(line, op.StrokeWidth));
+                    canvas.Fill(pieces, op.Stroke, nonZero: true);
                 }
-            });
-
-            if (supersample > 1)
-            {
-                image.Mutate(ctx => ctx.Resize(new ResizeOptions
-                {
-                    Size = new Size(targetWidth, targetHeight),
-                    Mode = ResizeMode.Stretch,
-                    Sampler = KnownResamplers.Lanczos3,
-                }));
             }
-
-            using var outStream = new MemoryStream();
-            image.SaveAsPng(outStream, new PngEncoder
-            {
-                ColorType = PngColorType.RgbWithAlpha,
-                BitDepth = PngBitDepth.Bit8,
-            });
-            return outStream.ToArray();
+            return Codecs.EncodePng(canvas.ToRgba8(supersample), targetWidth, targetHeight);
         }
 
-        /// <summary>One shape, ready to draw: its outline in render pixels and what paints it.</summary>
-        private sealed record DrawOp(IPath Path, Brush? Fill, Pen? Stroke);
+        /// <summary>One shape, ready to draw: its outline in spec coordinates, what paints it, its stroke's width in pixels.</summary>
+        private sealed record DrawOp(PathShape Path, Paint? Fill, Paint? Stroke, float StrokeWidth);
 
         private static string Label(JsonElement shape)
             => TryGetString(shape, "type", out var t) && !string.IsNullOrWhiteSpace(t) ? $" ({t})" : "";
@@ -191,7 +168,7 @@ namespace AkerMcp.Server
             var type = t!.Trim().ToLowerInvariant();
             double opacity = Math.Clamp(GetDouble(shape, "opacity", 1.0), 0, 1);
 
-            IPath path = type switch
+            PathShape path = type switch
             {
                 "ellipse" or "circle" => BuildEllipse(shape),
                 "rect" or "rectangle" => BuildRect(shape),
@@ -200,20 +177,22 @@ namespace AkerMcp.Server
                 "path" => BuildPath(shape),
                 _ => throw new ArgumentException($"unknown type '{t}'; use one of {SupportedShapes}"),
             };
-            path = path.Transform(transform);
-
             bool hasFill = shape.TryGetProperty("fill", out var fillEl);
             bool hasStroke = shape.TryGetProperty("stroke", out var strokeEl);
 
-            Brush? fill = hasFill ? ParseBrush(fillEl, opacity, transform, "fill") : null;
+            Paint? fill = hasFill ? ParseBrush(fillEl, opacity, transform, "fill") : null;
 
-            Pen? stroke = null;
+            Paint? stroke = null;
+            float strokeWidth = 0;
             if (hasStroke)
             {
                 var strokeBrush = ParseBrush(strokeEl, opacity, transform, "stroke");
                 double w = GetDouble(shape, "strokeWidth", 1.0) * strokeScale;
                 if (strokeBrush != null && w > 0)
-                    stroke = Pens.Solid(strokeBrush, (float)w);
+                {
+                    stroke = strokeBrush;
+                    strokeWidth = (float)w;
+                }
             }
 
             if (!hasFill && !hasStroke)
@@ -226,27 +205,26 @@ namespace AkerMcp.Server
                     throw new ArgumentException(
                         $"has neither \"fill\" nor \"stroke\", so it would draw nothing; give it a " +
                         (isOpen ? "\"stroke\" (and \"strokeWidth\")" : "\"fill\" or a \"stroke\""));
-                fill = new SolidBrush(ApplyOpacity(Color.Black, opacity));
+                fill = new SolidPaint(Rgba.Black.WithOpacity(opacity));
             }
 
-            return fill == null && stroke == null ? null : new DrawOp(path, fill, stroke);
+            return fill == null && stroke == null ? null : new DrawOp(path, fill, stroke, strokeWidth);
         }
 
-        private static IPath BuildEllipse(JsonElement s)
+        private static PathShape BuildEllipse(JsonElement s)
         {
             float cx = (float)GetDouble(s, "cx", 0);
             float cy = (float)GetDouble(s, "cy", 0);
             double r = GetDouble(s, "r", 0);
             double rx = GetDouble(s, "rx", r);
             double ry = GetDouble(s, "ry", r);
-            // EllipsePolygon throws ArgumentOutOfRangeException for a zero radius, which used to
-            // fail the whole sprite with a message about a parameter nobody wrote.
+            // A zero radius used to fail the whole sprite with a message about a parameter nobody wrote.
             if (rx <= 0 || ry <= 0)
                 throw new ArgumentException($"rx and ry (or r) must be positive, got rx {F(rx)} and ry {F(ry)}");
-            return new EllipsePolygon(cx, cy, (float)rx, (float)ry);
+            return PathBuilder.Ellipse(cx, cy, (float)rx, (float)ry);
         }
 
-        private static IPath BuildRect(JsonElement s)
+        private static PathShape BuildRect(JsonElement s)
         {
             float x = (float)GetDouble(s, "x", 0);
             float y = (float)GetDouble(s, "y", 0);
@@ -256,32 +234,15 @@ namespace AkerMcp.Server
                 throw new ArgumentException($"w and h must be positive, got w {F(w)} and h {F(h)}");
             float r = (float)GetDouble(s, "rx", GetDouble(s, "r", 0));
 
+            float fw = (float)w, fh = (float)h;
             if (r <= 0)
-                return new RectangularPolygon(x, y, (float)w, (float)h);
+                return PathBuilder.Polygon(new[] { new Vector2(x, y), new Vector2(x + fw, y), new Vector2(x + fw, y + fh), new Vector2(x, y + fh) });
 
-            r = Math.Min(r, (float)Math.Min(w, h) / 2f);
-            return BuildRoundedRect(x, y, (float)w, (float)h, r);
+            r = Math.Min(r, Math.Min(fw, fh) / 2f);
+            return PathBuilder.RoundedRect(x, y, fw, fh, r);
         }
 
-        // ImageSharp.Drawing has no rounded-rect primitive; compose one from 4 corner
-        // arcs + 4 edges via a PathBuilder.
-        private static IPath BuildRoundedRect(float x, float y, float w, float h, float r)
-        {
-            var pb = new PathBuilder();
-            pb.StartFigure();
-            pb.AddLine(new PointF(x + r, y), new PointF(x + w - r, y));
-            pb.AddArc(new PointF(x + w - r, y + r), r, r, 0, 270, 90);
-            pb.AddLine(new PointF(x + w, y + r), new PointF(x + w, y + h - r));
-            pb.AddArc(new PointF(x + w - r, y + h - r), r, r, 0, 0, 90);
-            pb.AddLine(new PointF(x + w - r, y + h), new PointF(x + r, y + h));
-            pb.AddArc(new PointF(x + r, y + h - r), r, r, 0, 90, 90);
-            pb.AddLine(new PointF(x, y + h - r), new PointF(x, y + r));
-            pb.AddArc(new PointF(x + r, y + r), r, r, 0, 180, 90);
-            pb.CloseFigure();
-            return pb.Build();
-        }
-
-        private static IPath BuildPolygon(JsonElement s, bool closed)
+        private static PathShape BuildPolygon(JsonElement s, bool closed)
         {
             var pts = ParsePoints(s);
             int needed = closed ? 3 : 2;
@@ -289,16 +250,16 @@ namespace AkerMcp.Server
                 throw new ArgumentException(
                     $"needs at least {needed} points in \"points\" ([[x,y],...]), got {pts.Count}");
             if (closed)
-                return new Polygon(new LinearLineSegment(pts.ToArray()));
+                return PathBuilder.Polygon(pts);
 
             var pb = new PathBuilder();
-            pb.AddLines(pts.ToArray());
+            pb.AddLines(pts);
             return pb.Build();
         }
 
-        private static List<PointF> ParsePoints(JsonElement s)
+        private static List<Vector2> ParsePoints(JsonElement s)
         {
-            var result = new List<PointF>();
+            var result = new List<Vector2>();
             if (!s.TryGetProperty("points", out var pts) || pts.ValueKind == JsonValueKind.Null)
                 return result;
             if (pts.ValueKind != JsonValueKind.Array)
@@ -313,13 +274,13 @@ namespace AkerMcp.Server
                 if (p.ValueKind == JsonValueKind.Array && p.GetArrayLength() == 2
                     && p[0].ValueKind == JsonValueKind.Number && p[1].ValueKind == JsonValueKind.Number)
                 {
-                    result.Add(new PointF((float)p[0].GetDouble(), (float)p[1].GetDouble()));
+                    result.Add(new Vector2((float)p[0].GetDouble(), (float)p[1].GetDouble()));
                 }
                 else if (p.ValueKind == JsonValueKind.Object
                          && p.TryGetProperty("x", out var px) && px.ValueKind == JsonValueKind.Number
                          && p.TryGetProperty("y", out var py) && py.ValueKind == JsonValueKind.Number)
                 {
-                    result.Add(new PointF((float)px.GetDouble(), (float)py.GetDouble()));
+                    result.Add(new Vector2((float)px.GetDouble(), (float)py.GetDouble()));
                 }
                 else
                 {
@@ -331,7 +292,7 @@ namespace AkerMcp.Server
             return result;
         }
 
-        private static IPath BuildPath(JsonElement s)
+        private static PathShape BuildPath(JsonElement s)
         {
             if (!TryGetString(s, "d", out var d) || string.IsNullOrWhiteSpace(d))
                 throw new ArgumentException("needs path data in \"d\", e.g. \"M0 0 L10 0 L5 8 Z\"");
@@ -345,12 +306,12 @@ namespace AkerMcp.Server
         /// says so: it used to return null, and an arc or a smooth curve drew nothing at all
         /// while the import reported success.
         /// </summary>
-        internal static IPath BuildPathData(string d)
+        internal static PathShape BuildPathData(string d)
         {
             var pb = new PathBuilder();
             var reader = new PathReader(d);
-            PointF cur = PointF.Empty;
-            PointF startPt = PointF.Empty;
+            Vector2 cur = Vector2.Zero;
+            Vector2 startPt = Vector2.Zero;
             bool open = false;
             bool any = false;
 
@@ -365,7 +326,7 @@ namespace AkerMcp.Server
                 startPt = cur;
             }
 
-            PointF Next(PointF p, bool rel) => rel ? new PointF(cur.X + p.X, cur.Y + p.Y) : p;
+            Vector2 Next(Vector2 p, bool rel) => rel ? cur + p : p;
 
             if (!reader.AtEnd && !reader.AtCommand)
                 throw new ArgumentException($"path data must start with a command such as M, not '{reader.Peek}'");
@@ -400,7 +361,7 @@ namespace AkerMcp.Server
                         do
                         {
                             float x = reader.ReadNumber(cmd);
-                            var np = new PointF(rel ? cur.X + x : x, cur.Y);
+                            var np = new Vector2(rel ? cur.X + x : x, cur.Y);
                             EnsureFigure();
                             pb.AddLine(cur, np); cur = np; any = true;
                         } while (reader.HasNumber);
@@ -409,7 +370,7 @@ namespace AkerMcp.Server
                         do
                         {
                             float y = reader.ReadNumber(cmd);
-                            var np = new PointF(cur.X, rel ? cur.Y + y : y);
+                            var np = new Vector2(cur.X, rel ? cur.Y + y : y);
                             EnsureFigure();
                             pb.AddLine(cur, np); cur = np; any = true;
                         } while (reader.HasNumber);
@@ -530,18 +491,18 @@ namespace AkerMcp.Server
                 return float.Parse(_s.AsSpan(start, _i - start), NumberStyles.Float, CultureInfo.InvariantCulture);
             }
 
-            public PointF ReadPoint(char command = '\0') => new PointF(ReadNumber(command), ReadNumber(command));
+            public Vector2 ReadPoint(char command = '\0') => new Vector2(ReadNumber(command), ReadNumber(command));
         }
 
         // ---- paint / color helpers ----
 
         /// <summary>A fill or stroke: a colour, a gradient, or null for "none".</summary>
-        private static Brush? ParseBrush(JsonElement paint, double opacity, Matrix3x2 transform, string what)
+        private static Paint? ParseBrush(JsonElement paint, double opacity, Matrix3x2 transform, string what)
         {
             if (paint.ValueKind != JsonValueKind.Object)
             {
                 var color = ParseColorValue(paint, opacity, what);
-                return color is Color c ? new SolidBrush(c) : null;
+                return color is Rgba c ? new SolidPaint(c) : null;
             }
 
             var kind = TryGetString(paint, "gradient", out var g) ? g!.Trim().ToLowerInvariant() : "linear";
@@ -554,7 +515,7 @@ namespace AkerMcp.Server
             var p2 = Vector2.Transform(new Vector2(
                 (float)GetDouble(paint, "x2", 0), (float)GetDouble(paint, "y2", 0)), transform);
 
-            var stops = new List<ColorStop>();
+            var stops = new List<(float offset, Rgba color)>();
             if (paint.TryGetProperty("stops", out var arr) && arr.ValueKind == JsonValueKind.Array)
             {
                 foreach (var st in arr.EnumerateArray())
@@ -563,19 +524,18 @@ namespace AkerMcp.Server
                     // A stop that is "none"/"transparent" fades to nothing, which is what a
                     // gradient to transparent means — not a stop that is not there.
                     var col = st.ValueKind == JsonValueKind.Object && st.TryGetProperty("color", out var c)
-                        ? ParseColorValue(c, opacity, $"{what} gradient stop") ?? Color.Transparent
-                        : Color.Black;
-                    stops.Add(new ColorStop(Math.Clamp(off, 0f, 1f), col));
+                        ? ParseColorValue(c, opacity, $"{what} gradient stop") ?? Rgba.Transparent
+                        : Rgba.Black;
+                    stops.Add((Math.Clamp(off, 0f, 1f), col));
                 }
             }
             if (stops.Count == 0)
                 throw new ArgumentException($"{what}: a gradient needs \"stops\", e.g. [{{\"offset\":0,\"color\":\"#fff\"}},{{\"offset\":1,\"color\":\"#888\"}}]");
-            return new LinearGradientBrush(new PointF(p1.X, p1.Y), new PointF(p2.X, p2.Y),
-                GradientRepetitionMode.None, stops.ToArray());
+            return new LinearGradientPaint(p1, p2, stops);
         }
 
         /// <summary>A colour from JSON: null and "none"/"transparent"/"" mean no paint (null).</summary>
-        private static Color? ParseColorValue(JsonElement value, double opacity, string what)
+        private static Rgba? ParseColorValue(JsonElement value, double opacity, string what)
         {
             if (value.ValueKind == JsonValueKind.Null) return null;
             if (value.ValueKind != JsonValueKind.String)
@@ -585,36 +545,28 @@ namespace AkerMcp.Server
 
         /// <summary>
         /// Hex, a CSS colour name, rgb()/rgba(), or "none"/"transparent" (null: no paint). A
-        /// colour name or "none" used to reach Color.ParseHex and fail the whole sprite, for
+        /// colour name or "none" used to reach a hex-only parser and fail the whole sprite, for
         /// the spelling every SVG example on the web uses.
         /// </summary>
-        internal static Color? ParseColor(string text, double opacity, string what = "colour")
+        internal static Rgba? ParseColor(string text, double opacity, string what = "colour")
         {
             var s = text.Trim();
             if (s.Length == 0 || s.Equals("none", StringComparison.OrdinalIgnoreCase)
                 || s.Equals("transparent", StringComparison.OrdinalIgnoreCase))
                 return null;
 
-            Color color;
+            Rgba color;
             if (s.StartsWith("rgb", StringComparison.OrdinalIgnoreCase))
                 color = ParseRgbFunction(s, what);
-            else if (!Color.TryParse(s.StartsWith('#') ? s.Substring(1) : s, out color))
+            else if (!Rgba.TryParse(s, out color))
                 throw new ArgumentException(
                     $"{what} '{text}' is not a colour; use hex (#rgb, #rrggbb, #rrggbbaa), a CSS name such as " +
                     "\"red\", rgb(r,g,b), rgba(r,g,b,a), or \"none\"");
-            return ApplyOpacity(color, opacity);
-        }
-
-        private static Color ApplyOpacity(Color color, double opacity)
-        {
-            if (opacity >= 1.0) return color;
-            var p = color.ToPixel<Rgba32>();
-            p.A = (byte)Math.Clamp(p.A * opacity, 0, 255);
-            return Color.FromPixel(p);
+            return color.WithOpacity(opacity);
         }
 
         /// <summary>rgb(255, 0, 0), rgba(255,0,0,0.5), rgb(100% 0% 0% / 50%): CSS's functional notation.</summary>
-        private static Color ParseRgbFunction(string s, string what)
+        private static Rgba ParseRgbFunction(string s, string what)
         {
             int open = s.IndexOf('('), close = s.LastIndexOf(')');
             var name = open > 0 ? s.Substring(0, open).Trim().ToLowerInvariant() : "";
@@ -637,7 +589,7 @@ namespace AkerMcp.Server
             }
 
             byte a = parts.Length == 4 ? Channel(parts[3], alpha: true) : (byte)255;
-            return Color.FromPixel(new Rgba32(Channel(parts[0], false), Channel(parts[1], false), Channel(parts[2], false), a));
+            return new Rgba(Channel(parts[0], false), Channel(parts[1], false), Channel(parts[2], false), a);
         }
 
         // ---- JSON helpers ----
