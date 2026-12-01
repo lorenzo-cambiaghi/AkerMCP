@@ -10,6 +10,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cctype>
 #include <chrono>
@@ -19,10 +20,12 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <locale>
 #include <deque>
 #include <mutex>
 #include <optional>
 #include <random>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -44,9 +47,13 @@
 #pragma comment(lib, "ws2_32.lib")
 #endif
 #else
+#include <arpa/inet.h>
+#include <cerrno>
+#include <fcntl.h>
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
+#include <sys/select.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -56,6 +63,15 @@ namespace akermcp {
 /// What a request fails with: its message is what the AI reads, so say what went wrong in words.
 struct Error : std::runtime_error {
     explicit Error(const std::string& message) : std::runtime_error(message) {}
+};
+
+/**
+ * Engine::get or Engine::set does not know this property name. Only this lets the plug try the property it is part of
+ * ("position" for "position.y"); any other Error is the engine's answer and reaches the AI as it is. An engine that
+ * refused a value with a plain Error used to be gone round: the plug wrote the whole "position" instead.
+ */
+struct UnknownProperty : Error {
+    explicit UnknownProperty(const std::string& message) : Error(message) {}
 };
 
 // =====================================================================================================================
@@ -191,16 +207,7 @@ private:
         switch (type_) {
             case Type::Null: out += "null"; break;
             case Type::Bool: out += bool_ ? "true" : "false"; break;
-            case Type::Number: {
-                if (!std::isfinite(number_)) { out += "null"; break; }
-                char buf[32];
-                if (number_ == std::floor(number_) && std::fabs(number_) < 1e15)
-                    std::snprintf(buf, sizeof buf, "%lld", static_cast<long long>(number_));
-                else
-                    std::snprintf(buf, sizeof buf, "%.17g", number_);
-                out += buf;
-                break;
-            }
+            case Type::Number: out += formatNumber(number_); break;
             case Type::String: writeString(out, string_); break;
             case Type::Array:
                 out += '[';
@@ -221,6 +228,33 @@ private:
                 out += '}';
                 break;
         }
+    }
+
+    // Numbers in the "C" locale whatever the process's: an engine that called setlocale(LC_ALL, "") on an Italian
+    // system wrote 1.5 as "1,5", which is not JSON, and could not read "2.5" (every request with a fraction was dropped).
+    static bool readNumber(const std::string& text, double& value) {
+        std::istringstream in(text);
+        in.imbue(std::locale::classic());
+        in >> value;
+        return !in.fail() && in.peek() == std::char_traits<char>::eof();
+    }
+
+    /// The shortest text that reads back as the same double: 0.1 is "0.1", not "0.10000000000000001".
+    static std::string formatNumber(double v) {
+        if (!std::isfinite(v)) return "null";
+        if (v == 0) return "0";
+        if (v == std::floor(v) && std::fabs(v) < 1e15) return std::to_string(static_cast<long long>(v));
+        std::string text;
+        for (int precision : {15, 16, 17}) {
+            std::ostringstream out;
+            out.imbue(std::locale::classic());
+            out.precision(precision);
+            out << v;
+            text = out.str();
+            double back = 0;
+            if (readNumber(text, back) && back == v) break;
+        }
+        return text;
     }
 
     static void skipSpace(const std::string& t, size_t& i) {
@@ -264,6 +298,7 @@ private:
             if (i >= t.size()) throw Error("JSON: unterminated string");
             char c = t[i++];
             if (c == '"') break;
+            if (static_cast<unsigned char>(c) < 0x20) throw Error("JSON: a control character inside a string must be escaped");
             if (c != '\\') { out += c; continue; }
             if (i >= t.size()) throw Error("JSON: unterminated escape");
             char e = t[i++];
@@ -286,6 +321,7 @@ private:
                             i = j;
                         }
                     }
+                    if (cp >= 0xD800 && cp <= 0xDFFF) cp = 0xFFFD; // half a pair is no character: UTF-8 has none for it
                     appendUtf8(out, cp);
                     break;
                 }
@@ -336,14 +372,20 @@ private:
         if (t.compare(i, 4, "true") == 0) { i += 4; return Json(true); }
         if (t.compare(i, 5, "false") == 0) { i += 5; return Json(false); }
         if (t.compare(i, 4, "null") == 0) { i += 4; return Json(); }
+        // JSON's grammar, exactly: -?(0|[1-9][0-9]*)(\.[0-9]+)?([eE][+-]?[0-9]+)?
         size_t start = i;
-        if (i < t.size() && (t[i] == '-' || t[i] == '+')) i++;
-        while (i < t.size() && (std::isdigit(static_cast<unsigned char>(t[i])) || t[i] == '.' || t[i] == 'e' || t[i] == 'E' || t[i] == '-' || t[i] == '+')) i++;
-        if (start == i) throw Error("JSON: unexpected character");
-        std::string number = t.substr(start, i - start);
-        char* end = nullptr;
-        double v = std::strtod(number.c_str(), &end);
-        if (!end || *end != '\0') throw Error("JSON: malformed number");
+        auto digits = [&] { size_t from = i; while (i < t.size() && std::isdigit(static_cast<unsigned char>(t[i]))) i++; return i > from; };
+        if (i < t.size() && t[i] == '-') i++;
+        if (i < t.size() && t[i] == '0') i++;
+        else if (!(i < t.size() && t[i] >= '1' && t[i] <= '9' && digits())) throw Error(start == i ? "JSON: unexpected character" : "JSON: malformed number");
+        if (i < t.size() && t[i] == '.') { i++; if (!digits()) throw Error("JSON: malformed number"); }
+        if (i < t.size() && (t[i] == 'e' || t[i] == 'E')) {
+            i++;
+            if (i < t.size() && (t[i] == '+' || t[i] == '-')) i++;
+            if (!digits()) throw Error("JSON: malformed number");
+        }
+        double v = 0;
+        if (!readNumber(t.substr(start, i - start), v)) throw Error("JSON: malformed number");
         return Json(v);
     }
 };
@@ -418,10 +460,11 @@ public:
     virtual std::vector<NodeInfo> children(const std::string& path) = 0;
     /// What inspect shows, and the names set_property takes.
     virtual std::vector<PropertyInfo> properties(const std::string& path) = 0;
-    /// A property's value. "position.y" may be asked for: throw if the engine only knows "position", and the plug reads
-    /// "position" and goes into it itself.
+    /// A property's value. "position.y" may be asked for: throw UnknownProperty for a name the engine does not know, and
+    /// the plug reads "position" and goes into it itself.
     virtual Json get(const std::string& path, const std::string& property) = 0;
-    /// Writes a property. As for get, "position.y" falls back to a read-modify-write of "position".
+    /// Writes a property. For a name it does not know, throw UnknownProperty: "position.y" then becomes a read-modify-
+    /// write of "position". A value it refuses is a plain Error, which the AI reads as it is.
     virtual void set(const std::string& path, const std::string& property, const Json& value) = 0;
 
     virtual std::vector<MethodInfo> methods(const std::string& /*path*/) { return {}; }
@@ -546,16 +589,16 @@ inline std::vector<uint8_t> sha1(const std::string& message) {
 }
 
 inline uint32_t crc32(const uint8_t* data, size_t n, uint32_t crc = 0) {
-    static uint32_t table[256];
-    static bool ready = false;
-    if (!ready) {
+    // A function-local static: built once, safely, whichever thread captures first.
+    static const std::array<uint32_t, 256> table = [] {
+        std::array<uint32_t, 256> t{};
         for (uint32_t i = 0; i < 256; i++) {
             uint32_t c = i;
             for (int k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320u ^ (c >> 1) : c >> 1;
-            table[i] = c;
+            t[i] = c;
         }
-        ready = true;
-    }
+        return t;
+    }();
     crc = ~crc;
     for (size_t i = 0; i < n; i++) crc = table[(crc ^ data[i]) & 0xFF] ^ (crc >> 8);
     return ~crc;
@@ -593,7 +636,7 @@ inline std::vector<uint8_t> png(const Image& image) {
     }
     std::vector<uint8_t> z = {0x78, 0x01};
     for (size_t pos = 0; pos < raw.size() || pos == 0; ) {
-        size_t len = std::min<size_t>(65535, raw.size() - pos);
+        size_t len = (std::min)(size_t(65535), raw.size() - pos);
         bool last = pos + len >= raw.size();
         z.push_back(last ? 1 : 0);
         z.push_back(uint8_t(len & 0xFF)); z.push_back(uint8_t(len >> 8));
@@ -607,6 +650,26 @@ inline std::vector<uint8_t> png(const Image& image) {
     be32(z, (b << 16) | a);
     chunk("IDAT", z);
     chunk("IEND", {});
+    return out;
+}
+
+/// Half the size, each pixel the average of four.
+inline Image halve(const Image& in) {
+    Image out;
+    out.width = (std::max)(1, in.width / 2);
+    out.height = (std::max)(1, in.height / 2);
+    out.rgba.resize(size_t(out.width) * out.height * 4);
+    for (int y = 0; y < out.height; y++)
+        for (int x = 0; x < out.width; x++)
+            for (int c = 0; c < 4; c++) {
+                auto at = [&](int xx, int yy) {
+                    xx = (std::min)(xx, in.width - 1);
+                    yy = (std::min)(yy, in.height - 1);
+                    return int(in.rgba[(size_t(yy) * in.width + xx) * 4 + c]);
+                };
+                int sum = at(2 * x, 2 * y) + at(2 * x + 1, 2 * y) + at(2 * x, 2 * y + 1) + at(2 * x + 1, 2 * y + 1);
+                out.rgba[(size_t(y) * out.width + x) * 4 + c] = static_cast<uint8_t>(sum / 4);
+            }
     return out;
 }
 
@@ -629,6 +692,10 @@ using Socket = SOCKET;
 constexpr Socket NoSocket = INVALID_SOCKET;
 inline void closeSocket(Socket s) { closesocket(s); }
 inline int processId() { return static_cast<int>(GetCurrentProcessId()); }
+inline void setBlocking(Socket s, bool blocking) { u_long nb = blocking ? 0 : 1; ioctlsocket(s, FIONBIO, &nb); }
+inline bool connectPending() { return WSAGetLastError() == WSAEWOULDBLOCK; }
+inline bool interrupted() { return false; }
+constexpr int SendFlags = 0;
 struct NetStartup {
     NetStartup() { WSADATA d; WSAStartup(MAKEWORD(2, 2), &d); }
     ~NetStartup() { WSACleanup(); }
@@ -639,6 +706,18 @@ using Socket = int;
 constexpr Socket NoSocket = -1;
 inline void closeSocket(Socket s) { ::close(s); }
 inline int processId() { return static_cast<int>(::getpid()); }
+inline void setBlocking(Socket s, bool blocking) {
+    int flags = fcntl(s, F_GETFL, 0);
+    fcntl(s, F_SETFL, blocking ? (flags & ~O_NONBLOCK) : (flags | O_NONBLOCK));
+}
+inline bool connectPending() { return errno == EINPROGRESS; }
+inline bool interrupted() { return errno == EINTR; }
+// A send on a connection the bridge has closed raises SIGPIPE, which ends the process unless it is asked not to.
+#ifdef MSG_NOSIGNAL
+constexpr int SendFlags = MSG_NOSIGNAL;
+#else
+constexpr int SendFlags = 0;
+#endif
 inline void netStartup() {}
 #endif
 
@@ -647,8 +726,9 @@ class WebSocket {
 public:
     ~WebSocket() { close(); }
 
-    /// Connects and completes the handshake; on failure, why.
-    bool connect(const std::string& url, std::string& why) {
+    /// Connects and completes the handshake; on failure, why. A raised stop flag ends a connect still pending: on
+    /// Windows a refused one takes about two seconds, which a destructor used to wait out.
+    bool connect(const std::string& url, std::string& why, const std::atomic<bool>* stop = nullptr) {
         netStartup();
         if (url.rfind("ws://", 0) != 0) { why = "the bridge url must start with ws://"; return false; }
         std::string rest = url.substr(5);
@@ -669,7 +749,7 @@ public:
         for (addrinfo* a = found; a; a = a->ai_next) {
             s = ::socket(a->ai_family, a->ai_socktype, a->ai_protocol);
             if (s == NoSocket) continue;
-            if (::connect(s, a->ai_addr, static_cast<int>(a->ai_addrlen)) == 0) break;
+            if (connectWithin(s, a->ai_addr, static_cast<int>(a->ai_addrlen), stop)) break;
             closeSocket(s);
             s = NoSocket;
         }
@@ -677,6 +757,17 @@ public:
         if (s == NoSocket) { why = "nothing listens on " + hostPort + " (is aker-mcp remote running?)"; return false; }
         int one = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
+#ifdef SO_NOSIGPIPE
+        setsockopt(s, SOL_SOCKET, SO_NOSIGPIPE, reinterpret_cast<const char*>(&one), sizeof one); // macOS: no MSG_NOSIGNAL
+#endif
+        // A bridge that stops reading (its window full) must not hold the engine's main thread for ever.
+#ifdef _WIN32
+        DWORD sendTimeout = 10000;
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeout), sizeof sendTimeout);
+#else
+        timeval sendTimeout{10, 0};
+        setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeout), sizeof sendTimeout);
+#endif
 
         uint8_t nonce[16];
         std::random_device rd;
@@ -685,7 +776,10 @@ public:
         std::string request = "GET " + target + " HTTP/1.1\r\nHost: " + hostPort +
                               "\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: " + key +
                               "\r\nSec-WebSocket-Version: 13\r\n\r\n";
-        socket_ = s;
+        {
+            std::lock_guard<std::mutex> lock(sendLock_);
+            socket_ = s;
+        }
         if (!sendAll(request.data(), request.size())) { why = "the bridge closed the connection"; close(); return false; }
 
         std::string response;
@@ -732,7 +826,7 @@ public:
             if (len && !recvAll(&payload[0], static_cast<size_t>(len))) return false;
             if (masked) for (size_t i = 0; i < payload.size(); i++) payload[i] ^= static_cast<char>(mask[i % 4]);
             switch (opcode) {
-                case 0x8: sendFrame(0x8, payload.data(), std::min<size_t>(payload.size(), 2)); return false; // close
+                case 0x8: sendFrame(0x8, payload.data(), (std::min)(payload.size(), size_t(2))); return false; // close
                 case 0x9: sendFrame(0xA, payload.data(), payload.size()); continue;                         // ping
                 case 0xA: continue;                                                                         // pong
                 case 0x0: case 0x1: case 0x2:
@@ -811,11 +905,38 @@ private:
         return sendAll(frame.data(), frame.size());
     }
 
+    /// Connects without blocking, checking the stop flag every 100 ms; gives up after 5 s.
+    static bool connectWithin(Socket s, const sockaddr* address, int length, const std::atomic<bool>* stop) {
+        setBlocking(s, false);
+        bool ok = ::connect(s, address, length) == 0;
+        if (!ok && connectPending()) {
+            for (int waited = 0; waited < 5000 && !(stop && stop->load()); waited += 100) {
+                fd_set writable, failed;
+                FD_ZERO(&writable);
+                FD_ZERO(&failed);
+                FD_SET(s, &writable);
+                FD_SET(s, &failed);
+                timeval tick{0, 100000};
+                int ready = ::select(static_cast<int>(s) + 1, nullptr, &writable, &failed, &tick);
+                if (ready < 0 && !interrupted()) break;
+                if (ready <= 0) continue;
+                int error = 0;
+                socklen_t size = sizeof error;
+                getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
+                ok = error == 0 && FD_ISSET(s, &writable) && !FD_ISSET(s, &failed);
+                break;
+            }
+        }
+        setBlocking(s, true);
+        return ok;
+    }
+
     bool sendAll(const void* data, size_t n) {
         const char* p = static_cast<const char*>(data);
         while (n > 0) {
             if (socket_ == NoSocket) return false;
-            int sent = ::send(socket_, p, static_cast<int>(std::min<size_t>(n, 1 << 20)), 0);
+            int sent = ::send(socket_, p, static_cast<int>((std::min)(n, size_t(1) << 20)), SendFlags);
+            if (sent < 0 && interrupted()) continue;
             if (sent <= 0) return false;
             p += sent;
             n -= static_cast<size_t>(sent);
@@ -827,7 +948,8 @@ private:
         char* p = static_cast<char*>(data);
         while (n > 0) {
             if (socket_ == NoSocket) return false;
-            int got = ::recv(socket_, p, static_cast<int>(std::min<size_t>(n, 1 << 20)), 0);
+            int got = ::recv(socket_, p, static_cast<int>((std::min)(n, size_t(1) << 20)), 0);
+            if (got < 0 && interrupted()) continue;
             if (got <= 0) return false;
             p += got;
             n -= static_cast<size_t>(got);
@@ -859,6 +981,9 @@ inline std::string joinDots(const std::vector<std::string>& parts, size_t from, 
 
 inline std::vector<NodeInfo> Engine::query(const Query& q) {
     std::vector<NodeInfo> out;
+    // The default knows no tags (and no inactive nodes): a tag matches nothing here, instead of being ignored and
+    // matching the whole scene. An engine with tags overrides query.
+    if (!q.tag.empty()) return out;
     std::vector<NodeInfo> stack = roots();
     std::reverse(stack.begin(), stack.end());
     int guard = 0;
@@ -917,14 +1042,21 @@ public:
     /// method runs from here. The bridge waits 10 s for a scene call, so a frame must not take longer than that.
     void update(int maxRequests = 64) {
         for (int i = 0; i < maxRequests; i++) {
-            Json request;
-            int connection;
+            Pending pending;
             {
                 std::lock_guard<std::mutex> lock(queueLock_);
                 if (queue_.empty()) return;
-                connection = queue_.front().first;
-                request = std::move(queue_.front().second);
+                pending = std::move(queue_.front());
                 queue_.pop_front();
+            }
+            Json& request = pending.request;
+            const int connection = pending.connection;
+            // The bridge stopped waiting for this one (a frame took longer than it gives): it has told the AI so, and
+            // the AI may well ask again. Done now, a create or an input would happen twice.
+            if (std::chrono::steady_clock::now() > pending.deadline) {
+                log("warning", "dropped " + request["method"].text() + ": it was reached after the bridge had stopped waiting "
+                               "(a frame longer than the bridge's timeout)");
+                continue;
             }
             Json id = request["id"];
             Json reply = Json::object();
@@ -949,7 +1081,13 @@ public:
     void log(const std::string& level, const std::string& message) {
         Json params = Json::object();
         params["level"] = level;
-        params["message"] = message.substr(0, 4000);
+        std::string text = message;
+        if (text.size() > 4000) {
+            size_t cut = 4000;
+            while (cut > 0 && (static_cast<unsigned char>(text[cut]) & 0xC0) == 0x80) cut--; // not inside a character
+            text.resize(cut);
+        }
+        params["message"] = text;
         Json note = Json::object();
         note["jsonrpc"] = "2.0";
         note["method"] = "log";
@@ -979,8 +1117,13 @@ private:
     std::thread thread_;
     std::atomic<bool> stopping_{false};
     std::atomic<bool> helloDone_{false};
+    struct Pending {
+        int connection = 0;                              // the connection the request came on
+        std::chrono::steady_clock::time_point deadline;  // when the bridge stops waiting for it
+        Json request;
+    };
     mutable std::mutex queueLock_;
-    std::deque<std::pair<int, Json>> queue_; // the connection a request came on, and the request
+    std::deque<Pending> queue_;
     int connection_ = 0;
     std::deque<std::string> pendingLogs_;
     std::string lastError_;
@@ -1020,10 +1163,10 @@ private:
                 std::lock_guard<std::mutex> lock(queueLock_);
                 connection_++;
             }
-            if (!socket_.connect(options_.url, why)) {
+            if (!socket_.connect(options_.url, why, &stopping_)) {
                 { std::lock_guard<std::mutex> lock(queueLock_); lastError_ = why; }
                 wait(retry);
-                retry = std::min(retry * 2, 5000);
+                retry = (std::min)(retry * 2, 5000);
                 continue;
             }
             retry = 500;
@@ -1035,29 +1178,39 @@ private:
             socket_.sendText(request.dump());
 
             std::string text;
+            bool refused = false;
             while (!stopping_ && socket_.receive(text)) {
-                Json m;
-                try { m = Json::parse(text); } catch (const std::exception&) { continue; }
-                if (!m.isObject()) continue;
-                if (!m.has("method")) {
-                    if (m["id"] == Json("hello")) {
-                        if (m.has("error")) {
+                // Nothing a message holds may end this thread: an exception out of it would end the engine.
+                try {
+                    Json parsed = Json::parse(text);
+                    const Json& m = parsed;
+                    if (!m.isObject()) continue;
+                    if (!m.has("method")) {
+                        if (m["id"] == Json("hello")) {
                             std::lock_guard<std::mutex> lock(queueLock_);
-                            lastError_ = "the bridge refused the hello: " + m["error"]["message"].text();
-                            stopping_ = true; // a hello the bridge refuses will be refused again
-                            break;
+                            if (m.has("error")) {
+                                lastError_ = "the bridge refused the hello: " + m["error"]["message"].text();
+                                refused = true; // a hello the bridge refuses will be refused again
+                                break;
+                            }
+                            helloDone_ = true;
+                            for (auto& l : pendingLogs_) socket_.sendText(l);
+                            pendingLogs_.clear();
                         }
-                        std::lock_guard<std::mutex> lock(queueLock_);
-                        helloDone_ = true;
-                        for (auto& l : pendingLogs_) socket_.sendText(l);
-                        pendingLogs_.clear();
+                        continue;
                     }
+                    if (!m["method"].isString() || m["id"].isNull()) continue;
+                    Pending pending;
+                    pending.deadline = std::chrono::steady_clock::now() + timeoutOf(m["method"].asString(), m["params"]);
+                    pending.request = std::move(parsed);
+                    std::lock_guard<std::mutex> lock(queueLock_);
+                    pending.connection = connection_;
+                    queue_.push_back(std::move(pending));
+                } catch (const std::exception&) {
                     continue;
                 }
-                if (!m["method"].isString() || m["id"].isNull()) continue;
-                std::lock_guard<std::mutex> lock(queueLock_);
-                queue_.emplace_back(connection_, std::move(m));
             }
+            if (refused) stopping_ = true;
             {
                 std::lock_guard<std::mutex> lock(queueLock_);
                 helloDone_ = false;
@@ -1070,6 +1223,24 @@ private:
             }
             if (!stopping_) wait(retry);
         }
+    }
+
+    /// How long the bridge waits for a method (Server/Remote/RemoteEngine.cs), less a little: past it, nobody is waiting.
+    static std::chrono::milliseconds timeoutOf(const std::string& method, const Json& params) {
+        using std::chrono::milliseconds;
+        if (method == "execute" || method == "evaluate") {
+            double ms = params["timeoutMs"].isNumber() ? params["timeoutMs"].asNumber() : 5000;
+            return milliseconds(static_cast<long long>((std::min)((std::max)(ms, 0.0), 3600000.0)) + 4750);
+        }
+        if (method == "capture" || method.rfind("play.", 0) == 0 || method.rfind("input.", 0) == 0 || method.rfind("import.", 0) == 0)
+            return milliseconds(19750);
+        return milliseconds(9750);
+    }
+
+    static int clampInt(double v, int lo, int hi) {
+        if (!(v >= lo)) return lo; // NaN too
+        if (v > hi) return hi;
+        return static_cast<int>(v);
     }
 
     static Json nodeJson(const NodeInfo& n) {
@@ -1103,41 +1274,47 @@ private:
         auto parts = detail::splitDots(property);
         std::string firstError;
         for (size_t cut = parts.size(); cut >= 1; cut--) {
+            Json v;
             try {
-                Json v = engine_.get(path, detail::joinDots(parts, 0, cut));
-                for (size_t i = cut; i < parts.size(); i++) {
-                    if (!v.has(parts[i])) throw Error(path + ": '" + detail::joinDots(parts, 0, i + 1) + "' does not exist");
-                    v = Json(v[parts[i]]);
-                }
-                return v;
-            } catch (const std::exception& e) {
+                v = engine_.get(path, detail::joinDots(parts, 0, cut));
+            } catch (const UnknownProperty& e) {
+                // Not a name the engine knows: maybe the property it is part of is ("position" for "position.y").
                 if (firstError.empty()) firstError = e.what();
                 if (cut == 1) break;
+                continue;
             }
+            const Json* member = &v;
+            for (size_t i = cut; i < parts.size(); i++) {
+                if (!member->has(parts[i])) throw Error(path + ": '" + detail::joinDots(parts, 0, i + 1) + "' does not exist");
+                member = &(*member)[parts[i]];
+            }
+            return *member;
         }
-        throw Error(firstError);
+        throw UnknownProperty(firstError);
     }
 
     void setDotted(const std::string& path, const std::string& property, const Json& value) {
         try {
             engine_.set(path, property, value);
             return;
-        } catch (const std::exception& whole) {
+        } catch (const UnknownProperty& unknown) {
             auto parts = detail::splitDots(property);
             if (parts.size() < 2) throw;
-            // Read the parent value, change the member, write the parent back.
+            // Not a name the engine knows: read the property it is part of, change the member, write that back. Any
+            // other refusal of the engine's propagates as it is.
             std::string parent = detail::joinDots(parts, 0, parts.size() - 1);
             Json v;
-            try { v = getDotted(path, parent); } catch (const std::exception&) { throw Error(whole.what()); }
-            if (!v.isObject() || !v.has(parts.back())) throw Error(whole.what());
+            try { v = getDotted(path, parent); } catch (const UnknownProperty&) { throw Error(unknown.what()); }
+            if (!v.isObject() || !v.has(parts.back())) throw Error(unknown.what());
             v[parts.back()] = value;
             setDotted(path, parent, v);
         }
     }
 
-    /// The default probe language: "/Player:position.y", a scene path and a property path.
+    /// The default probe language: "/Player:position.y", a scene path and a property path. The last ':' divides them:
+    /// a name may hold one, a property path does not.
     ProbeValue probe(const std::string& expression) {
-        size_t colon = expression.find(':');
+        size_t colon = expression.rfind(':');
         if (colon == std::string::npos || colon == 0 || expression[0] != '/')
             return {Json(), "a probe on this engine is a scene path and a property path, e.g. \"/Player:position.y\""};
         try {
@@ -1159,7 +1336,7 @@ private:
             if (p["type"].isString()) q.type = p["type"].asString();
             if (p["name"].isString()) q.name = p["name"].asString();
             if (p["tag"].isString()) q.tag = p["tag"].asString();
-            if (p["max"].isNumber() && p["max"].asNumber() > 0) q.max = static_cast<int>(p["max"].asNumber());
+            if (p["max"].isNumber() && p["max"].asNumber() > 0) q.max = clampInt(p["max"].asNumber(), 1, 1000000);
             q.includeInactive = p["includeInactive"].isBool() && p["includeInactive"].asBool();
             return nodeList(engine_.query(q));
         }
@@ -1250,7 +1427,11 @@ private:
 
         if (method == "capture") {
             if (!hasCapture_) throw Error("this engine has no capture");
-            auto png = detail::png(engine_.capture(p["view"].isString() ? p["view"].asString() : "game"));
+            auto image = engine_.capture(p["view"].isString() ? p["view"].asString() : "game");
+            // Uncompressed, a 5K frame is past the bridge's 64 MB a message once in base64: halved until it fits in
+            // 2048x2048, which the server shrinks further for the AI anyway.
+            while (image.width > 2048 || image.height > 2048) image = detail::halve(image);
+            auto png = detail::png(image);
             Json r = Json::object();
             r["mime"] = "image/png";
             r["data"] = detail::base64(png.data(), png.size());
@@ -1263,7 +1444,7 @@ private:
             if (method == "play.enter") return playJson(engine_.enterPlay());
             if (method == "play.exit") return playJson(engine_.exitPlay());
             if (method == "play.pause") return playJson(engine_.setPaused(!p["paused"].isBool() || p["paused"].asBool()));
-            if (method == "play.step") return playJson(engine_.step(p["frames"].isNumber() ? static_cast<int>(p["frames"].asNumber()) : 1));
+            if (method == "play.step") return playJson(engine_.step(p["frames"].isNumber() ? clampInt(p["frames"].asNumber(), 1, 600) : 1));
         }
 
         if (method == "input.send") {

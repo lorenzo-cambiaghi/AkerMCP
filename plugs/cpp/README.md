@@ -32,8 +32,9 @@ while (running) {
 
 The address is the one `aker-mcp remote` prints; start it with `--port` and `--token` (or `AKER_MCP_REMOTE_TOKEN`) to
 keep it the same across runs. The plug connects on a thread of its own, says hello, and comes back by itself when the
-bridge restarts. Requests wait in a queue until `update()`; the bridge gives a scene call 10 s, so a frame must not
-take longer than that. `examples/minimal` is a whole engine in 350 lines: a side view with a player, a ground and
+bridge restarts. Requests wait in a queue until `update()`. The bridge gives a scene call 10 s (a capture, play, input
+20 s): a request the engine reaches later is dropped, not done, since the bridge has already told the AI it failed and
+the AI may ask again; `get_console_logs` then says so. `examples/minimal` is a whole engine in 360 lines: a side view with a player, a ground and
 coins, input, play and pause, and a framebuffer for screenshots.
 
 ## What the engine declares
@@ -41,17 +42,18 @@ coins, input, play and pause, and a framebuffer for screenshots.
 | `Engine` | What the AI gets |
 |---|---|
 | `roots`, `node`, `children` | Scene paths. Use AkerMCP's form: `/Player/Gun`, siblings that share a name as `Coin[0]`, `Coin[1]`. |
-| `properties`, `get`, `set` | `inspect`, `get_property`, `set_property`. Values are `akermcp::Json`. A member of a property (`position.y`) is asked for first; throw if you only know `position`, and the plug reads and writes it through the whole value. |
+| `properties`, `get`, `set` | `inspect`, `get_property`, `set_property`. Values are `akermcp::Json`. A member of a property (`position.y`) is asked for first; throw `akermcp::UnknownProperty` for a name you do not know, and the plug reads and writes it through the whole `position`. A plain `akermcp::Error` is a refusal, and stays one. |
 | `methods`, `call` | `call_method`. |
 | `create`, `remove` | `create`, `delete`. |
-| `query` | `query`. The default walks the tree and matches name (`*` patterns) and type. |
-| `hasCapture`, `capture` | `take_screenshot`: return RGBA pixels, the plug makes the PNG. |
+| `query` | `query`. The default walks the tree and matches name (`*` patterns) and type; it knows no tags (a tag matches nothing) and no inactive nodes. |
+| `hasCapture`, `capture` | `take_screenshot`: return RGBA pixels, the plug makes the PNG (halved until it fits in 2048x2048). |
 | `hasPlay`, `playState`, `enterPlay`, `exitPlay`, `setPaused`, `step` | `enter_play`, `exit_play`, `set_play_pause`, `play_step`, and `playtest`. `step(n)` runs exactly n frames before it returns. |
 | `hasInput`, `input` | `send_input` and the input steps of `playtest`. Key names are canonical: `Space`, `Enter`, `Up`, `W`, `5`, `F1`. |
 | `language`, `execute`, `evaluate` | For an engine with a scripting language (`"lua"`, `"python"`): `execute`, and probes in that language. |
 | `plug.log(level, message)` | `get_console_logs`. From any thread. |
 
-Throw `akermcp::Error` with a sentence when something cannot be done: the AI reads it.
+Throw `akermcp::Error` with a sentence when something cannot be done: the AI reads it. Numbers cross as JSON in the
+"C" locale whatever `setlocale` the engine made.
 
 ### Probes without a scripting language
 
@@ -68,9 +70,10 @@ ctest --test-dir plugs/cpp/build -C Release                          # the plug'
 node plugs/cpp/test/e2e.mjs --exe plugs/cpp/build/Release/minimal.exe   # end to end, after dotnet build of AkerMCP
 ```
 
-Seen working on Windows with MSVC 14.51 (C++17, `/W4` without a warning from the header): its checks, and the
-end-to-end run with the bridge and the MCP server. The Linux and macOS socket code is written and has not been
-compiled yet; CI compiles it on both.
+Seen working on Windows with MSVC 14.51 (C++17, `/W4` without a warning from the header): its checks, which include a
+WebSocket server on the platform's own sockets for the client to talk to, and the end-to-end run with the bridge and
+the MCP server. The Linux and macOS code (BSD sockets, no SIGPIPE on a closed connection) has not been compiled yet;
+CI builds it and runs the same checks on both.
 
-Limits: `ws://` only (the bridge listens on 127.0.0.1), PNGs stored without compression (a game window's capture is a
-few megabytes, and the server re-encodes it as JPEG), no TLS, no proxy.
+Limits: `ws://` only (the bridge listens on 127.0.0.1), no TLS, no proxy. PNGs are stored without compression: a 1080p
+capture is about 11 MB on the wire (the server re-encodes it as JPEG), and larger frames are halved to fit 2048x2048.

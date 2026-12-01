@@ -87,9 +87,16 @@ const player = await call('inspect', { target: '/Player', include_methods: true 
 check('inspect: the declared properties and the jump method', player.text.includes('"position"') && player.text.includes('"speed"') && player.text.includes('"jump"'), player.text);
 
 await call('exit_play', {});
+// position.x is not a name the engine knows: the plug reads "position", changes x, writes "position" back.
+const setX = await call('set_property', { object_path: '/Player', property_path: 'position.x', value: -2 });
+const getX = await call('get_property', { object_path: '/Player', property_path: 'position.x' });
+check('a member of a property: read and written through the whole value by the plug', !setX.error && json(getX.text)?.value === -2, setX.text + ' | ' + getX.text);
+// position.y is one the engine knows, with a rule: its refusal is the answer, not something to go round.
 const setY = await call('set_property', { object_path: '/Player', property_path: 'position.y', value: 3 });
+const under = await call('set_property', { object_path: '/Player', property_path: 'position.y', value: -5 });
 const getY = await call('get_property', { object_path: '/Player', property_path: 'position.y' });
-check('a member of a property: read and written through the whole value by the plug', !setY.error && json(getY.text)?.value === 3, setY.text + ' | ' + getY.text);
+check('a member the engine refuses is refused, not written through the whole value', !setY.error && under.error && under.text.includes('inside the ground') && json(getY.text)?.value === 3,
+  [setY.text, under.text, getY.text].join(' | '));
 await call('set_property', { object_path: '/Player', property_path: 'color', value: '#3366ff' });
 const bad = await call('set_property', { object_path: '/Player', property_path: 'color', value: 'blue' });
 check('set_property: the engine\'s own refusal reaches the AI', bad.error && bad.text.includes('#rrggbb'), bad.text);
@@ -101,7 +108,7 @@ if (shots && shot.images[0]) { mkdirSync(shots, { recursive: true }); writeFileS
 const sample = await call('sample_state', { probes: { y: '/Player:position.y', x: '/Player:position.x', bad: '/Nope:position', odd: 'player.y' } });
 const samples = json(sample.text)?.samples ?? [];
 const byName = Object.fromEntries(samples.map((s) => [s.name, s]));
-check('sample_state: path probes, each with its own error', byName.y?.value === 3 && byName.x?.value === -6 && /No object/.test(byName.bad?.error) && /scene path and a property path/.test(byName.odd?.error), sample.text);
+check('sample_state: path probes, each with its own error', byName.y?.value === 3 && byName.x?.value === -2 &&/No object/.test(byName.bad?.error) && /scene path and a property path/.test(byName.odd?.error), sample.text);
 
 const exec = await call('execute', { code: '1 + 1' });
 check('execute on an engine that runs no code: a failure that says what to use instead', json(exec.text)?.success === false && exec.text.includes('runs no code'), exec.text);

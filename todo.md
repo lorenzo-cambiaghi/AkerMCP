@@ -234,19 +234,27 @@ project taken from `--project` and not from the page's hello, Windows' device na
 
 ### C++ (`plugs/cpp`, `akermcp_plug.hpp`)
 
-Seen working on Windows with MSVC 14.51 (C++17, `/W4`, no warning from the header): its own checks (`plug_tests`, 9:
-JSON both ways, the handshake's hash against RFC 6455's example, PNG, glob), and end to end (`plugs/cpp/test/e2e.mjs`,
-13 checks) with `examples/minimal`, the bridge and the MCP server: the engine found with probes in `path`, query by
-the default tree walk, inspect, a member of a property read and written through the whole value, the engine's own
-refusal, the framebuffer as a screenshot, path probes each with its own error, execute saying the engine runs no
-code, a playtest through the engine's input, exit_play and play_step, create and delete, the engine's log lines, and
-the plug finding a restarted bridge by itself. Seen failing with their piece sabotaged: the read-modify-write of a
-member, the path probes, the reconnection; on the bridge, "evaluate" alone.
+Seen working on Windows with MSVC 14.51 (C++17, `/W4`, no warning from the header): its own checks (`plug_tests`, 17:
+JSON both ways under a comma-decimal C locale too and by JSON's own number grammar, the shortest number that reads
+back the same, the handshake's hash against RFC 6455's example, PNG, the capture's halving, the default query's tags,
+and the WebSocket client against a small server on the platform's sockets: a fragmented message with a ping inside, a
+refusal with its reason, a pending connect cut short by the stop flag), and end to end (`plugs/cpp/test/e2e.mjs`, 14
+checks) with `examples/minimal`, the bridge and the MCP server: the engine found with probes in `path`, query by the
+default tree walk, inspect, a member of a property read and written through the whole value, a member the engine
+refuses staying refused, the framebuffer as a screenshot, path probes each with its own error, execute saying the
+engine runs no code, a playtest through the engine's input, exit_play and play_step, create and delete, the engine's
+log lines, and the plug finding a restarted bridge by itself.
 
-- [ ] **Linux and macOS.** The BSD-socket half of the header has never been compiled; the CI's `plugs` job compiles
-      and tests it on both, and has not run yet.
+Seen failing with their piece sabotaged: the read-modify-write of a member, the path probes, the reconnection, the
+numbers' locale, a refusal kept as one, the stop flag on a pending connect, the tag; on the bridge, "evaluate" alone.
+The numbers' locale was a real failure: an engine that called `setlocale(LC_ALL, "")` on an Italian system wrote 1.5
+as "1,5" and dropped every request holding a fraction.
+
+- [ ] **Linux and macOS.** The BSD-socket half of the header (and its SIGPIPE guard, `MSG_NOSIGNAL` and
+      `SO_NOSIGPIPE`) has never been compiled; the CI's `plugs` job builds it and runs the checks above, socket ones
+      included, on both. It has not run yet.
 - [ ] **Not sabotaged**: an answer kept from a connection that has ended (it would land in the next one's
-      handshake), fragmented and ping frames from the bridge, a capture over 65535 bytes of a row.
+      handshake), a request dropped once the bridge has stopped waiting for it, the send timeout of a stalled bridge.
 
 Decided, not pending: the handshake and the tool descriptions name the remote case in fixed words ("an engine bridged
 by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`") instead of changing with the

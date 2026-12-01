@@ -101,7 +101,8 @@ public:
         return out;
     }
 
-    // Only whole properties: "position.y" is left to the plug, which reads "position" and goes into it.
+    // Whole properties only, for reading: "position.y" is left to the plug, which reads "position" and goes into it.
+    // UnknownProperty, not Error, says "not a name I know": that is what lets the plug try the property it is part of.
     Json get(const std::string& path, const std::string& property) override {
         const Entity& e = entities_[require(path)];
         if (property == "name") return Json(e.name);
@@ -110,12 +111,20 @@ public:
         if (property == "color") return Json(e.color);
         if (property == "visible") return Json(e.visible);
         if (property == "speed" && e.speed > 0) return Json(e.speed);
-        throw Error(path + " has no property '" + property + "'");
+        throw akermcp::UnknownProperty(path + " has no property '" + property + "'");
     }
 
     void set(const std::string& path, const std::string& property, const Json& value) override {
         Entity& e = entities_[require(path)];
         if (property == "position") { e.x = value["x"].asNumber(); e.y = value["y"].asNumber(); return; }
+        // A member the engine knows itself, with a rule of its own: its refusal is the answer, the plug does not go
+        // round it through "position".
+        if (property == "position.y") {
+            double y = value.asNumber();
+            if (y < e.h / 2) throw Error(path + ": position.y below " + std::to_string(e.h / 2) + " would be inside the ground");
+            e.y = y;
+            return;
+        }
         if (property == "size") { e.w = value["x"].asNumber(); e.h = value["y"].asNumber(); return; }
         if (property == "color") {
             const std::string& c = value.asString();
@@ -126,7 +135,7 @@ public:
         if (property == "visible") { e.visible = value.asBool(); return; }
         if (property == "speed" && e.speed > 0) { e.speed = value.asNumber(); return; }
         if (property == "name") throw Error("name is read-only here");
-        throw Error(path + " has no property '" + property + "'");
+        throw akermcp::UnknownProperty(path + " has no property '" + property + "'");
     }
 
     std::vector<akermcp::MethodInfo> methods(const std::string& path) override {
