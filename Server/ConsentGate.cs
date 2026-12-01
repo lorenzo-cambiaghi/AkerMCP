@@ -17,12 +17,16 @@ namespace AkerMcp.Server
     /// clicked. This is where that stops, on the server side of the pipe, because that is
     /// the side those calls are made from.
     ///
-    /// It is built to cost nothing when there is nothing to enforce, which is the normal
-    /// case. An engine without <c>IAgentConsent</c> answers NOT_SUPPORTED once and is never
-    /// asked again for the life of the connection: Unity, Godot and Stride pay a single IPC
-    /// round trip per session and no latency thereafter. An engine that does have a policy is
-    /// asked at most once every few seconds, and only when the server is about to act outside
-    /// it — never on the ordinary inspect/modify/verify path.
+    /// It is built to cost nothing when there is nothing to enforce. An engine without
+    /// <c>IAgentConsent</c> answers NOT_SUPPORTED once and is never asked again for the life of
+    /// the connection: Godot and Stride pay a single IPC round trip per session. An engine that
+    /// has a policy (Unity's Pause AI and Read-only) is asked only when the server is about to
+    /// reach around it: before a call that acts (a click, a key) every time, because a pause
+    /// must stop the very next click; before one that only looks (a picture, a window list) at
+    /// most once every few seconds. The answer is read off the engine's pipe thread, so asking
+    /// costs a round trip even while a modal dialog holds the main thread. The ordinary
+    /// inspect/modify/verify path is governed by the plugin itself, which asks the same policy
+    /// before every request; a refusal from there drops what this gate remembers.
     ///
     /// When the engine cannot answer, the last answer stands. That is deliberate rather than
     /// lenient: the moment the OS-level tools matter most is when a modal dialog has frozen
@@ -46,6 +50,7 @@ namespace AkerMcp.Server
         private bool _policyKnownAbsent;      // the engine answered NOT_SUPPORTED: stop asking
         private bool? _granted;               // the last answer, if any
         private string? _reason;
+        private bool _readOnly;               // granted for looking only
         private DateTime _askedAtUtc = DateTime.MinValue;
 
         /// <summary>
@@ -62,7 +67,20 @@ namespace AkerMcp.Server
         /// </summary>
         private static readonly TimeSpan AskTimeout = TimeSpan.FromSeconds(2);
 
-        public ConsentGate(EngineConnection engine) => _engine = engine;
+        public ConsentGate(EngineConnection engine)
+        {
+            _engine = engine;
+            engine.OnConsentDeclined += Forget;
+        }
+
+        /// <summary>
+        /// The engine just declined a request: the answer held here may predate a pause or a switch to read-only, so the
+        /// next question goes to the engine. An absent policy stays known: an engine that declines has one.
+        /// </summary>
+        public void Forget()
+        {
+            lock (_lock) _askedAtUtc = DateTime.MinValue;
+        }
 
         /// <summary>
         /// Forget everything on (re)connection. A new session is a new policy: the engine that
@@ -76,6 +94,7 @@ namespace AkerMcp.Server
                 _policyKnownAbsent = false;
                 _granted = null;
                 _reason = null;
+                _readOnly = false;
                 _askedAtUtc = DateTime.MinValue;
             }
         }
@@ -84,9 +103,24 @@ namespace AkerMcp.Server
         /// The refusal to hand back, or null when the action may proceed. Written as the
         /// engine's own sentence, so a user reading it recognises the policy that produced it.
         /// </summary>
-        public async Task<string?> Refuse(string whatFor, CancellationToken ct)
+        public async Task<string?> Refuse(string whatFor, CancellationToken ct) => await Refuse(whatFor, changes: false, ct);
+
+        /// <param name="changes">
+        /// The call acts rather than looks (clicks, keys): an engine granted for reading only declines it too, or the
+        /// agent would edit through the interface what the engine refuses to edit through its API.
+        /// </param>
+        public async Task<string?> Refuse(string whatFor, bool changes, CancellationToken ct)
         {
-            var state = await Evaluate(ct);
+            var state = await Evaluate(ct, fresh: changes);
+            if (state.granted && changes)
+            {
+                bool readOnly;
+                lock (_lock) readOnly = _readOnly;
+                if (readOnly)
+                    return $"{whatFor} refused: the editor lets the agent look but not change anything" +
+                           (string.IsNullOrWhiteSpace(state.reason) ? "" : $" ({state.reason})") +
+                           ". Reading tools still work.";
+            }
             if (state.granted) return null;
 
             var because = string.IsNullOrWhiteSpace(state.reason)
@@ -125,12 +159,13 @@ namespace AkerMcp.Server
                                    StringComparison.Ordinal);
         }
 
-        private async Task<(bool granted, string? reason)> Evaluate(CancellationToken ct)
+        /// <param name="fresh">Ask even when the last answer is recent: the call acts, and a pause must stop it.</param>
+        private async Task<(bool granted, string? reason)> Evaluate(CancellationToken ct, bool fresh)
         {
             lock (_lock)
             {
                 if (_policyKnownAbsent) return (true, null);
-                if (_granted.HasValue && DateTime.UtcNow - _askedAtUtc < Freshness)
+                if (!fresh && _granted.HasValue && DateTime.UtcNow - _askedAtUtc < Freshness)
                     return (_granted.Value, _reason);
             }
 
@@ -178,6 +213,7 @@ namespace AkerMcp.Server
 
             var payload = result.Content.Count > 0 ? result.Content[0].Text : null;
             bool granted = true;
+            bool readOnly = false;
             string? reason = null;
             try
             {
@@ -191,6 +227,8 @@ namespace AkerMcp.Server
                             granted = g.GetBoolean();
                         if (json.TryGetProperty("reason", out var r) && r.ValueKind == JsonValueKind.String)
                             reason = r.GetString();
+                        if (json.TryGetProperty("readOnly", out var ro) && ro.ValueKind == JsonValueKind.True)
+                            readOnly = true;
                     }
                 }
             }
@@ -205,6 +243,7 @@ namespace AkerMcp.Server
             {
                 _granted = granted;
                 _reason = reason;
+                _readOnly = readOnly;
                 _askedAtUtc = DateTime.UtcNow;
                 return (granted, reason);
             }

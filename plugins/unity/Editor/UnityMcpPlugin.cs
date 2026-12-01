@@ -26,7 +26,8 @@ namespace AkerMcp.Unity
                 if (_instance == null)
                     _instance = new UnityMcpPlugin
                     {
-                        EnableExecuteTool = EditorPrefs.GetBool(AkerMcp.Unity.Editor.McpEditorWindow.AllowExecutePref, true)
+                        EnableExecuteTool = EditorPrefs.GetBool(AkerMcp.Unity.Editor.McpEditorWindow.AllowExecutePref, true),
+                        ActivityLog = UnityActivityLog.Shared,
                     };
                 return _instance;
             }
@@ -49,6 +50,7 @@ namespace AkerMcp.Unity
         protected override IEditorContext? CreateEditorContext() => _editorContext = new UnityEditorContext();
         protected override IAssetManager? CreateAssetManager() => null;
         protected override IAssetSearch? CreateAssetSearch() => new UnityAssetSearch();
+        protected override IAgentConsent? CreateAgentConsent() => new UnityAgentConsent();
         protected override ICompilationSupport? CreateCompilationSupport()
         {
             _compilationSupport = new UnityCompilationSupport();

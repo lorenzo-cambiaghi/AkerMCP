@@ -303,6 +303,12 @@ namespace AkerMcp.Server
         public event Action? OnConnected;
 
         /// <summary>
+        /// The engine declined a request under its consent policy (the user paused the agent, or allows reading only):
+        /// whatever the server remembers about that policy is out of date.
+        /// </summary>
+        public event Action? OnConsentDeclined;
+
+        /// <summary>
         /// What to say about a plugin speaking a different protocol version than the server.
         ///
         /// Only the major matters. A minor difference means one side knows a method the other
@@ -398,7 +404,9 @@ namespace AkerMcp.Server
                 }
 
                 using var reg = deadline.Token.Register(() => tcs.TrySetCanceled());
-                return (await tcs.Task.ConfigureAwait(false), null);
+                var response = await tcs.Task.ConfigureAwait(false);
+                if (response.ErrorCode == IpcConstants.ErrorCodes.ConsentDeclined) OnConsentDeclined?.Invoke();
+                return (response, null);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {

@@ -95,6 +95,9 @@ namespace AkerMcp.Shared.Ipc
         public static class ErrorCodes
         {
             public const string NotSupported = "NOT_SUPPORTED";
+
+            /// <summary>The engine's consent policy declined the request: the user paused the AI, or allows reading only.</summary>
+            public const string ConsentDeclined = "CONSENT_DECLINED";
         }
     }
 }

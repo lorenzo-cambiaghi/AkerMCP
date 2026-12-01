@@ -94,6 +94,9 @@ Not covered yet:
 - [ ] **Ctrl+Z from the keyboard in an open editor**, and the Edit menu's label. `Undo.PerformUndo`
       is the same operation, but it has only been driven from the checks.
 - [ ] **Play Mode.** `set_property` records undo there too, and it only marks assets changed.
+- [ ] **Pause AI, Read-only and Recent activity in the window, clicked.** The consent object and its
+      SessionState are checked in batchmode, the gate and the log in the loopback; the panel itself has only
+      compiled.
 - [ ] **`add_primitive` on Godot and Stride.** Each variant compiles (Godot.NET.Sdk 4.4, Stride's runtime DLLs);
       none has been attached to a node or entity and played. On Stride `add_primitive` needs `path`.
 - [ ] **Godot `set_property` on a script's exported fields.** In the editor a C# script without `[Tool]` is a

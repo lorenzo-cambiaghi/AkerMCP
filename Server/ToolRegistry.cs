@@ -1060,7 +1060,8 @@ namespace AkerMcp.Server
             if (anyActsOnScreen && injector == null)
                 return ToolResult.Error(PlatformInput.UnsupportedPlatformMessage);
 
-            if (await _consent.Refuse("Driving the interface", ct) is { } refusal)
+            // A screenshot-only call looks; one that clicks or types acts, and read-only declines it.
+            if (await _consent.Refuse("Driving the interface", changes: anyActsOnScreen, ct) is { } refusal)
                 return ToolResult.Error(refusal);
 
             // Which window this call is about: the one asked for, else the one already
@@ -1837,7 +1838,10 @@ namespace AkerMcp.Server
                 // agent's access returns no image on purpose, and it returns it the same way
                 // an adapter with no capture at all does; falling back then hands over the
                 // very picture the editor declined to take. So the policy is asked first, and
-                // only here — the engine's own capture above already answered to it.
+                // only here — the engine's own capture above already answered to it. A plugin that said so
+                // outright (CONSENT_DECLINED) is final, with its own reason.
+                if (engineResult.ErrorCode == IpcConstants.ErrorCodes.ConsentDeclined)
+                    return (null, engineResult.Error ?? "Screenshot refused by the editor's consent policy.");
                 if (await _consent.Refuse("Screenshot", ct) is { } refusal)
                     return (null, refusal);
 
@@ -2018,7 +2022,7 @@ namespace AkerMcp.Server
             // Strategy 2: OS-level fallback (focus the target window, then SendInput). Same
             // reasoning as the screenshot fallback: an engine that refused in-process injection
             // must not be typed at from outside instead.
-            if (await _consent.Refuse("Sending input", ct) is { } inputRefusal)
+            if (await _consent.Refuse("Sending input", changes: true, ct) is { } inputRefusal)
                 return ToolResult.Error(inputRefusal);
 
             var injector = PlatformInput.Current;

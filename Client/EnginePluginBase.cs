@@ -48,6 +48,12 @@ namespace AkerMcp.Client
         protected abstract IMainThreadDispatcher CreateDispatcher();
         protected virtual IAssetManager? CreateAssetManager() => null;
         protected virtual IAssetSearch? CreateAssetSearch() => null;
+
+        /// <summary>
+        /// The last requests answered, for an editor panel. An adapter that recreates its plugin on Stop/Start, or reloads
+        /// its code, sets one it keeps elsewhere so the panel does not empty.
+        /// </summary>
+        public ToolActivityLog ActivityLog { get; protected set; } = new ToolActivityLog();
         protected virtual IEditorContext? CreateEditorContext() => null;
         protected virtual ICompilationSupport? CreateCompilationSupport() => null;
         protected virtual ICodeExecutor? CreateCodeExecutor() => null;
@@ -96,7 +102,8 @@ namespace AkerMcp.Client
                 CreateInputSimulator(),
                 CreateSoundImporter(),
                 CreateAgentConsent(),
-                CreateAssetSearch());
+                CreateAssetSearch(),
+                ActivityLog);
 
             _discovery = new PluginDiscovery(capabilities.EngineName, capabilities.EngineVersion,
                 ProjectPathOf(editorContext));
@@ -281,6 +288,7 @@ namespace AkerMcp.Client
                 {
                     // Answered with an error the caller can act on, instead of no answer at all: the server would
                     // have waited out its deadline and reported a timeout.
+                    ActivityLog.MarkFailed(request.Id, "result too large to send");
                     await channel.SendResponse(IpcResponse.Fail(request.Id,
                         $"The result of '{request.Method}' is too large to send: {tooLarge.Message} " +
                         "Ask for less (a narrower query, a smaller capture, a shorter return value)."), ct).ConfigureAwait(false);

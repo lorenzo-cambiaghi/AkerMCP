@@ -7,6 +7,7 @@ using System.Linq;
 using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
+using AkerMcp.Client;
 using AkerMcp.Shared.Ipc;
 using AkerMcp.Shared.Setup;
 using UnityEditor;
@@ -57,6 +58,9 @@ namespace AkerMcp.Unity.Editor
         }
 
         private bool _showAdvanced;
+        [SerializeField] private bool _showActivity = true;
+        private int _requestedActivityVersion = -1;
+        private List<ToolActivity>? _activity;
         private bool _showAllClients;
         private Vector2 _scroll;
 
@@ -123,6 +127,14 @@ namespace AkerMcp.Unity.Editor
                 }
             }
 
+            // The activity log repaints the window once per new entry, and only while it is unfolded. The version asked
+            // for is remembered here, not when drawn: a tab docked out of sight draws nothing and would be asked forever.
+            if (_showActivity && UnityActivityLog.Shared.Version != _requestedActivityVersion)
+            {
+                _requestedActivityVersion = UnityActivityLog.Shared.Version;
+                dirty = true;
+            }
+
             if (_downloading)
             {
                 var percent = Mathf.FloorToInt(_downloadProgress * 100);
@@ -142,6 +154,7 @@ namespace AkerMcp.Unity.Editor
             _scroll = EditorGUILayout.BeginScrollView(_scroll);
 
             DrawStatus();
+            DrawAgent();
             EditorGUILayout.Space(10);
             DrawClients();
             EditorGUILayout.Space(10);
@@ -174,6 +187,55 @@ namespace AkerMcp.Unity.Editor
                 else UnityMcpPlugin.Instance.Start();
             }
             EditorGUILayout.EndHorizontal();
+        }
+
+        // ---- The agent: pause, read-only, what it did ----------------------------------------------------------
+
+        /// <summary>
+        /// The user's say over the agent, and what it has been doing. Pause AI declines every request and every OS-level
+        /// tool (window capture, clicks, keys); Read-only lets it look. The log shows the last requests as they happen.
+        /// </summary>
+        private void DrawAgent()
+        {
+            EditorGUILayout.BeginHorizontal();
+            var paused = UnityAgentConsent.Paused;
+            var pause = GUILayout.Toggle(paused, new GUIContent(paused ? "AI paused" : "Pause AI",
+                paused ? "Every request from the AI is declined, OS-level clicks and screenshots included. Click to let it work again."
+                       : "Decline every request from the AI until you click again, OS-level clicks and screenshots included."),
+                EditorStyles.miniButton, GUILayout.Width(90));
+            if (pause != paused) UnityAgentConsent.Paused = pause;
+            using (new EditorGUI.DisabledScope(pause))
+            {
+                var readOnly = UnityAgentConsent.ReadOnly;
+                var newReadOnly = EditorGUILayout.ToggleLeft(new GUIContent("Read-only",
+                    "The AI can inspect, query and take screenshots, but every change is declined: edits, execute, clicks and keys."),
+                    readOnly, GUILayout.Width(90));
+                if (newReadOnly != readOnly) UnityAgentConsent.ReadOnly = newReadOnly;
+            }
+            GUILayout.FlexibleSpace();
+            EditorGUILayout.EndHorizontal();
+
+            _showActivity = EditorGUILayout.Foldout(_showActivity, "Recent activity", true);
+            if (!_showActivity) return;
+            // Read once per layout pass: an entry arriving between Layout and Repaint would change the number of
+            // labels between the two, which IMGUI reports as an error.
+            if (_activity == null || Event.current.type == EventType.Layout)
+                _activity = UnityActivityLog.Shared.Snapshot(out _);
+            var entries = _activity;
+            if (entries.Count == 0)
+            {
+                GUILayout.Label("Nothing yet: the AI's requests appear here as they arrive.", _mutedStyle);
+                return;
+            }
+            for (int i = entries.Count - 1; i >= 0; i--)
+            {
+                var e = entries[i];
+                var target = e.Target == null ? "" : "  " + (e.Target.Length > 48 ? e.Target.Substring(0, 48) + "..." : e.Target);
+                var line = $"{e.StartedUtc.ToLocalTime():HH:mm:ss}  {e.Method}{target}{(e.Count > 1 ? $"  ×{e.Count}" : "")}  {e.ElapsedMs} ms";
+                var outcome = e.Succeeded ? "" : e.Declined ? "  declined" : "  failed";
+                GUILayout.Label(new GUIContent(line + outcome, e.Error ?? e.Target ?? line),
+                    e.Succeeded ? EditorStyles.miniLabel : _warnStyle);
+            }
         }
 
         // ---- AI clients ----------------------------------------------------------------------------------------

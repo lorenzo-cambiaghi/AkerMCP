@@ -11,19 +11,24 @@ namespace AkerMcp.Shared.Abstraction
     /// session and got a photograph of their screen anyway, taken by the half of the system
     /// their revocation never reached.
     ///
-    /// Nothing here enforces anything by itself. It tells the server that a policy exists and
-    /// what it currently says, so the server can decline in the same voice instead of routing
-    /// around a refusal it could not recognise. An engine that does not implement it is not
-    /// policed — the answer is NOT_SUPPORTED, the server asks once per connection and never
-    /// again, and no call pays for a rule that is not there.
+    /// The policy is enforced on both sides of the pipe. The plugin asks it before every request
+    /// and declines (CONSENT_DECLINED) all of them while not granted, except the connection's own
+    /// housekeeping (ping, get_consent, get_project_info), and every change while read-only. The
+    /// server asks it before the calls that reach around the engine to the operating system. An
+    /// engine that does not implement it is not policed — the answer is NOT_SUPPORTED, the server
+    /// asks once per connection and never again, and no call pays for a rule that is not there.
+    ///
+    /// An adapter that implemented this before the plugin enforced it now has its inspect path
+    /// declined while it reports not granted: that is what "not granted" says.
     /// </summary>
     public interface IAgentConsent
     {
         /// <summary>
-        /// Whether the agent may act right now. Called rarely — once per connection when the
-        /// engine has no policy, and otherwise at most every few seconds before the server
-        /// reaches around the engine — so it should be a cheap read of current state, never a
-        /// prompt or a blocking wait.
+        /// Whether the agent may act right now. Called before every request the plugin handles,
+        /// on whatever thread the request arrived on and possibly on several at once, and by the
+        /// server before an OS-level call — while the main thread may be the thing that is stuck.
+        /// So it must be a cheap, thread-safe read of current state (volatile fields), never a
+        /// prompt, a blocking wait or a main-thread call.
         /// </summary>
         ConsentState GetConsent();
     }
@@ -39,5 +44,12 @@ namespace AkerMcp.Shared.Abstraction
         /// revoked at 14:12"). Shown verbatim when a tool declines, so it is worth writing.
         /// </summary>
         public string? Reason { get; set; }
+
+        /// <summary>
+        /// Granted for looking only: reads go through, and every request that changes something — in the
+        /// engine, or at the OS level (clicks, keys) — is declined with <see cref="Reason"/>. False by default,
+        /// so a policy written before this existed means what it always meant.
+        /// </summary>
+        public bool ReadOnly { get; set; }
     }
 }

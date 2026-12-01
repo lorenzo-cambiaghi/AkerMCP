@@ -475,6 +475,74 @@ namespace AkerMcp.Loopback
             Check("granting it again lets the tools through",
                 !Text(lwAgain).Contains("refused"), Text(lwAgain));
 
+            // Pause AI and read-only, as the editor sets them, with the server's cached answer just refreshed as granted
+            // (list_windows above): the plugin declines in-process requests itself, a call that acts asks afresh, and a
+            // refusal from the plugin drops the cache. Nothing here waits the cache out or resets it.
+            var consentGate = (ConsentGate)typeof(ToolRegistry).GetField("_consent", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(reg)!;
+            fake.Consent.ReadOnly = true;
+            // The click first, before any refusal from the plugin could drop the cache: an acting call asks afresh.
+            var roClick = await Call(reg, "ui_action", new { action = "left_click", x = 1, y = 1, window_title = "aker-loopback-no-such-window" });
+            var roInspect = await Call(reg, "inspect", new { target = "/Probe" });
+            var roSet = await Call(reg, "set_property", new { object_path = "/Probe", property_path = "Position", value = new { x = 1, y = 2, z = 3 } });
+            var roExecute = await Call(reg, "execute", new { code = "using System;\n// a comment\nreturn 1;" });
+            var roList = await Call(reg, "list_windows", new { });
+            Check("read-only: inspect and list_windows go through; set_property, execute and a click are declined at once with the editor's reason",
+                !roInspect.IsError && !Text(roList).Contains("refused")
+                && roSet.IsError && Text(roSet).Contains("look but not change") && roExecute.IsError && Text(roExecute).Contains("look but not change")
+                && roClick.IsError && Text(roClick).Contains("look but not change"),
+                $"{Text(roSet)} | {Text(roExecute)} | {Text(roClick)}");
+
+            fake.Consent.ReadOnly = false;
+            fake.Consent.Granted = false;
+            var pausedInspect = await Call(reg, "inspect", new { target = "/Probe" });
+            Check("paused: the plugin declines even a read, with the editor's reason",
+                pausedInspect.IsError && Text(pausedInspect).Contains("refused") && Text(pausedInspect).Contains(fake.Consent.Reason), Text(pausedInspect));
+            var pausedShot = await Call(reg, "take_screenshot", new { });
+            Check("paused: a screenshot the plugin declined is not taken from the screen instead, and the plugin's own refusal is the answer",
+                pausedShot.IsError && Text(pausedShot).Contains("take_screenshot refused") && Text(pausedShot).Contains(fake.Consent.Reason), Text(pausedShot));
+            var pausedList = await Call(reg, "list_windows", new { });
+            Check("paused: the plugin's refusal dropped the server's cached yes, so the OS-level tools are refused at once",
+                pausedList.IsError && Text(pausedList).Contains("refused"), Text(pausedList));
+            int inputsBeforePause = fake.Input.Received.Count;
+            var pausedKey = await Call(reg, "send_input", new { events = new[] { new { type = "key", key = "Space" } } });
+            Check("paused: input the plugin declined is not typed at the OS level instead",
+                pausedKey.IsError && Text(pausedKey).Contains(fake.Consent.Reason) && fake.Input.Received.Count == inputsBeforePause, Text(pausedKey));
+            fake.Consent.Granted = true;
+            consentGate.Reset();
+
+            // What the editor shows: the requests the plugin answered, newest last, with their target.
+            await Call(reg, "inspect", new { target = "/Probe" });
+            await Call(reg, "inspect", new { target = "/Probe" });
+            var log = fake.ActivityLog.Snapshot();
+            var declinedInspect = log.LastOrDefault(e => e.Method == "inspect" && !e.Succeeded);
+            var executeEntry = log.LastOrDefault(e => e.Method == "execute");
+            Check("the activity log records each request with its target and outcome, a refusal as declined",
+                declinedInspect != null && declinedInspect.Target == "/Probe" && declinedInspect.Declined && declinedInspect.Error!.Contains("refused")
+                && log.Any(e => e.Method == "set_property" && e.Declined) && log.All(e => e.Method != "ping" && e.Method != "get_consent"),
+                string.Join(" | ", log.Select(e => $"{e.Method} {e.Target} {e.Succeeded}")));
+            Check("an execute is logged by its first line that is not a using or a comment",
+                executeEntry?.Target == "return 1;", executeEntry?.Target ?? "no execute entry");
+            Check("identical requests in a row are one line with a count",
+                log[log.Count - 1].Method == "inspect" && log[log.Count - 1].Count == 2 && log[log.Count - 1].Succeeded,
+                string.Join(" | ", log.Skip(log.Count - 3).Select(e => $"{e.Method} x{e.Count} {e.Succeeded}")));
+
+            var ring = new AkerMcp.Client.ToolActivityLog();
+            var versionBefore = ring.Version;
+            for (int i = 0; i < 35; i++) ring.Add(new AkerMcp.Client.ToolActivity { Method = "m" + i });
+            var ringKept = ring.Snapshot();
+            Check("the activity log keeps the last 30, oldest first, and its version moves with each entry",
+                ringKept.Count == 30 && ringKept[0].Method == "m5" && ringKept[29].Method == "m34" && ring.Version == versionBefore + 35,
+                string.Join(",", ringKept.Select(e => e.Method).Take(3)));
+            ring.Add(new AkerMcp.Client.ToolActivity { Method = "poll", Succeeded = true, RequestId = 1 });
+            ring.Add(new AkerMcp.Client.ToolActivity { Method = "poll", Succeeded = true, RequestId = 2 });
+            ring.MarkFailed(2, "result too large to send");
+            var afterFail = ring.Snapshot(out var ringVersion);
+            Check("a reply that could not be sent turns its request into a failure, out of the run it was folded into",
+                afterFail.Count == 30 && afterFail[28].Method == "poll" && afterFail[28].Count == 1 && afterFail[28].Succeeded
+                && afterFail[29].Method == "poll" && !afterFail[29].Succeeded && afterFail[29].Error == "result too large to send"
+                && ringVersion == ring.Version,
+                string.Join(" | ", afterFail.Skip(27).Select(e => $"{e.Method} x{e.Count} {e.Succeeded}")));
+
             // Synthetic input goes to whatever is in front. A target that could not be focused was
             // noted in the answer and typed at anyway — into the terminal, the IDE, the browser.
             // (A Shift tap, so a regression costs this machine no more than a modifier blip.)

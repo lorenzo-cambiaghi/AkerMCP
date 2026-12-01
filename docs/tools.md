@@ -166,14 +166,32 @@ public ConsentState GetConsent() => new ConsentState
 
 The server asks before every call that reaches around the engine — the screenshot fallback,
 `list_windows`, `capture_window`, `focus_window`, `ui_action`, and `send_input`'s OS-level path —
-and declines with the engine's own sentence. It never asks on the ordinary inspect/modify/verify
-path, which the adapter already governs.
+and declines with the engine's own sentence. The plugin asks before every other request, so a
+policy covers the inspect/modify/verify path as well.
+
+A policy can also grant **reading only** (`ConsentState.ReadOnly`): inspect, query, screenshots,
+logs and `list_windows` go through, and every request that changes something is declined —
+`set_property`, `create`, `execute` (a script can change anything, so `sample_state` and
+`assert_state` go with it), `select`, and at the OS level `ui_action` and `send_input`.
+
+On Unity the policy is the user's, in **Window → AkerMcp**: **Pause AI** declines every tool until it
+is clicked again (only the connection's own checks still answer), **Read-only** lets the AI look. Both
+take effect on the next call, OS-level ones included, survive a recompile and reset with a new editor
+session. A pause during a playtest declines its `exit_play` too, so the game stays in Play Mode for
+you to look at. Under them, **Recent activity** lists the last 30 requests as they arrive: time, tool,
+the object or file it named, how long it took, and the error when it failed or was declined; a run of
+identical requests (the server polling the play state) is one line with a count. The read-only flag is
+read by servers from this version on: an older server still declines clicks while paused, but not
+while read-only.
 
 Three properties make it cheap and safe to leave on:
 
 - **An engine without it pays one round trip per connection.** The NOT_SUPPORTED answer is final,
-  so Unity, Godot and Stride are asked once and never again.
-- **An answer is cached for five seconds**, so a twelve-step `ui_action` is not twelve IPC calls.
+  so Godot and Stride are asked once and never again.
+- **One question per call, and a fresh one before acting.** A twelve-step `ui_action` asks once, not twelve
+  times. A call that only looks reuses an answer up to five seconds old; one that clicks or types asks again,
+  since a pause must stop the very next click, and a refusal from the plugin drops the remembered answer.
+  The engine answers off its main thread, so asking costs a round trip even while a dialog holds it.
 - **Silence keeps the last answer.** A revocation already heard survives a frozen editor; an engine
   that never answered was not claiming a policy. Without this, an editor stuck behind a modal dialog
   could not be unblocked from outside — which is the one thing the OS-level tools are for. There is

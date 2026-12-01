@@ -67,6 +67,8 @@ public static class AkerMcpEditorChecks
             Section(QueryFindsDisabledObjectsAndRefusesUnknownTags);
             Section(PrefabModePathsStartAtThePrefab);
             Section(AssetsAreFoundInspectedAndAssigned);
+            Section(PauseAndReadOnlyAnswerFromTheEditor);
+            Section(ActivityLogOutlivesThePlugin);
             Section(FailedWriteLeavesNoUndoStep);
         }
         catch (Exception ex)
@@ -563,6 +565,54 @@ public static class AkerMcpEditorChecks
             Check(error != null && error.Contains("between scenes"), "a reference into another scene is refused: " + error);
         }
         finally { EditorSceneManager.CloseScene(other, removeScene: true); }
+    }
+
+    /// <summary>
+    /// Window > AkerMcp's Pause AI and Read-only, as the plugin reports them to the request gate and to the server: kept in
+    /// SessionState (a recompile does not lift a pause), and always put back here, so the checks leave no pause behind.
+    /// </summary>
+    private static void PauseAndReadOnlyAnswerFromTheEditor()
+    {
+        var consent = new UnityAgentConsent();
+        try
+        {
+            UnityAgentConsent.Paused = true;
+            var paused = consent.GetConsent();
+            Check(!paused.Granted && paused.Reason != null && paused.Reason.Contains("paused") && SessionState.GetBool("AkerMcp.AgentPaused", false),
+                "Pause AI declines, says why, and is kept in SessionState: " + paused.Reason);
+            UnityAgentConsent.Paused = false;
+            UnityAgentConsent.ReadOnly = true;
+            var readOnly = consent.GetConsent();
+            Check(readOnly.Granted && readOnly.ReadOnly, "Read-only grants looking and nothing else");
+        }
+        finally
+        {
+            UnityAgentConsent.Paused = false;
+            UnityAgentConsent.ReadOnly = false;
+        }
+        var normal = consent.GetConsent();
+        Check(normal.Granted && !normal.ReadOnly && !SessionState.GetBool("AkerMcp.AgentPaused", true), "both off: the agent works as before");
+    }
+
+    /// <summary>
+    /// Window > AkerMcp's Recent activity: the plugin writes to a log kept outside it (Unity builds a new plugin on every
+    /// Stop/Start and recompile), and the log goes through SessionState across a domain reload with its runs and outcomes.
+    /// </summary>
+    private static void ActivityLogOutlivesThePlugin()
+    {
+        Check(UnityMcpPlugin.Instance.ActivityLog == UnityActivityLog.Shared, "the plugin writes to the log the window shows, kept outside the plugin");
+
+        var log = new AkerMcp.Client.ToolActivityLog();
+        log.Add(new AkerMcp.Client.ToolActivity { Method = "get_play_state", Succeeded = true });
+        log.Add(new AkerMcp.Client.ToolActivity { Method = "get_play_state", Succeeded = true });
+        log.Add(new AkerMcp.Client.ToolActivity { Method = "set_property", Target = "/Player position", Declined = true, Error = "set_property refused: paused" });
+        var restored = new AkerMcp.Client.ToolActivityLog();
+        UnityActivityLog.Load(restored, UnityActivityLog.Save(log));
+        var back = restored.Snapshot();
+        Check(back.Count == 2 && back[0].Count == 2 && back[1].Declined && back[1].Target == "/Player position" && back[1].Error == "set_property refused: paused",
+            "the log comes back from SessionState text as it was: " + UnityActivityLog.Save(restored));
+        UnityActivityLog.Load(restored, "not json");
+        Check(restored.Snapshot().Count == 2, "text it cannot read leaves the log as it was");
     }
 
     private static void FailedWriteLeavesNoUndoStep()

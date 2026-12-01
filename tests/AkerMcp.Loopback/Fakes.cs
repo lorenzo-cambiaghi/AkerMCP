@@ -60,13 +60,14 @@ namespace AkerMcp.Loopback
     public sealed class FakeAgentConsent : IAgentConsent
     {
         public volatile bool Granted = true;
+        public volatile bool ReadOnly;
         public string Reason = "the loopback test revoked the session";
         public int Calls;
 
         public ConsentState GetConsent()
         {
             System.Threading.Interlocked.Increment(ref Calls);
-            return new ConsentState { Granted = Granted, Reason = Granted ? null : Reason };
+            return new ConsentState { Granted = Granted, ReadOnly = ReadOnly, Reason = Granted ? (ReadOnly ? "read-only for the test" : null) : Reason };
         }
     }
 
