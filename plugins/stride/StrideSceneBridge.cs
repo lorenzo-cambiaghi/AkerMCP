@@ -128,6 +128,9 @@ namespace AkerMcp.StrideAdapter
                 parent = pdesign.Entity;
             }
 
+            // The ids of the entity's collections (an emitter's sound list, a component list) exist before it goes into
+            // the asset, as when the editor creates one.
+            AssetCollectionItemIdHelper.GenerateMissingItemIds(entity);
             var design = new EntityDesign(entity);
             var collection = new AssetPartCollection<EntityDesign, Entity>();
             collection.Add(design);
@@ -157,6 +160,9 @@ namespace AkerMcp.StrideAdapter
             }
             return true;
         }
+
+        /// <summary>Throws what AddEntity would throw for want of a scene: checked before an import writes anything.</summary>
+        public static void RequireSceneEditor() => RequireSceneContext();
 
         private static (SessionViewModel session, EntityHierarchyEditorViewModel editor, EntityHierarchyAssetBase asset) RequireSceneContext()
         {

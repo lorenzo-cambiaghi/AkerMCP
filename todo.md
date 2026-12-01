@@ -67,6 +67,11 @@ not run inside an editor. First smoke test on each, in order of risk:
       now gathers them; only a fake layout built from a local Stride 4.4 build's packages was tried.
 - [ ] **Stride: placed sprites** are real entities now, referencing the sheet through
       `AttachedReferenceManager.CreateProxyObject`.
+- [ ] **Stride: `create_sound` and `create_music`.** The sound asset and the emitter were built by
+      `StrideSoundImporter` against Game Studio's assemblies in a console check (the asset serializes as
+      `!Sound` with its source, `Spatialized` and `StreamFromDisk`; the emitter holds a proxy with the asset's
+      id and url); the import, the placement, its undo, the ffmpeg compile and the sound playing have not run
+      in Game Studio.
 
 ## Unity editor checks
 
@@ -165,8 +170,7 @@ Not built:
   compiled under `GODOT4_5_OR_GREATER`; the sample is on 4.4, where the API does not exist.
 - **Godot runtime companion** (`EditorDebuggerPlugin`): pause/step via `scene:suspend_changed` and
   `scene:next_frame` exist since 4.4, the in-game screenshot message only since 4.5.
-- **Stride audio import and play mode.** Stock Stride has `SoundAsset` in Stride.Assets.dll; play
-  in a stock Game Studio is only build + `Process.Start`.
+- **Stride play mode.** Play in a stock Game Studio is only build + `Process.Start`.
 - **Builds off the editor thread.** `IBuildManager.Build` is synchronous and called on the main
   thread, so a Godot export or a Stride build holds the editor (Stride now pumps the dispatcher
   meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.

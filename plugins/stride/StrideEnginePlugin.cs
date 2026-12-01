@@ -57,6 +57,7 @@ namespace AkerMcp.StrideAdapter
         protected override IScreenCapture? CreateScreenCapture() => new StrideScreenCapture();
 
         protected override ISpriteImporter? CreateSpriteImporter() => new StrideSpriteImporter();
+        protected override ISoundImporter? CreateSoundImporter() => new StrideSoundImporter();
         protected override ISceneManager? CreateSceneManager() => new StrideSceneManager();
         protected override IPlayModeController? CreatePlayModeController() => new StridePlayModeController();
         protected override IAssetSearch? CreateAssetSearch() => new StrideAssetSearch(_session);

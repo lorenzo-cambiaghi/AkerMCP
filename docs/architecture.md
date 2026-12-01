@@ -269,7 +269,7 @@ public class MyEnginePlugin : EnginePluginBase
 | `ICompilationSupport` | Script recompilation, error retrieval | No |
 | `IScreenCapture` | Engine-internal render-buffer capture (Game/Scene view) | No; falls back to OS-level capture on Windows (`PrintWindow`) and macOS (Quartz). On Linux, this interface is required |
 | `ISpriteImporter` | Import a PNG rasterized by AkerMCP as a 2D sprite, optionally placing it in the scene (powers `create_sprite`) | No; `create_sprite` reports it as unavailable if absent |
-| `ISoundImporter` | Import a WAV synthesized by AkerMCP as an audio clip, optionally placing a source in the scene (powers `create_sound`) | No; `create_sound` reports NOT_SUPPORTED if absent, as on Stride |
+| `ISoundImporter` | Import a WAV synthesized by AkerMCP as an audio clip, optionally placing a source in the scene (powers `create_sound` and `create_music`) | No; `create_sound` reports NOT_SUPPORTED if absent |
 | `ISceneManager` | Create / open / save scenes (powers `new_scene`/`open_scene`/`save_scene`) | No; the scene tools report it as unavailable if absent |
 | `IPlayModeController` | Start/stop play, pause/step, read play state (powers `enter_play`/`exit_play`/`set_play_pause`/`play_step`/`get_play_state`) | No; the play tools report NOT_SUPPORTED if absent |
 | `IInputSimulator` | Inject synthetic input in-process (powers `send_input`) | No; `send_input` falls back to OS-level window injection if absent |
