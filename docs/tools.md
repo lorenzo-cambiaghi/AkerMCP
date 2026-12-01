@@ -30,7 +30,7 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 | `get_compile_errors` | core | The last compilation's result without recompiling |
 | `get_console_logs` | core | Recent console entries, filtered by level or text |
 | `execute` | core | Run any C# on the engine's main thread through Roslyn and return its value; globals `selectedObject`, `Find`, `FindAll<T>`, `Create`, `Log` |
-| `take_screenshot` | core | JPEG of the Game view (default) or the Scene view with gizmos |
+| `take_screenshot` | core | JPEG of the Game view (default) or the Scene view with gizmos. `focus_object` (a scene path) frames that object in the Scene view for this capture, as pressing F does, then puts the view back: a screenshot stays a look. Unity only; Godot and Stride answer that they cannot, and the server does not substitute a picture of the window as it is |
 | `write_script` | standard | Write a source file into the project by a path relative to its root, wherever the server runs |
 | `engine_status` | standard | Which engine answers, which others run (with pid and project), and a pin by engine, pid or project that survives reconnects |
 

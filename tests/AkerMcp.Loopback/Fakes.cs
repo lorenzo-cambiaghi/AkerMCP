@@ -42,7 +42,8 @@ namespace AkerMcp.Loopback
         protected override IMainThreadDispatcher CreateDispatcher() => new FakeDispatcher();
         protected override IEditorContext? CreateEditorContext() => Editor;
         protected override ICodeExecutor? CreateCodeExecutor() => Executor;
-        protected override IScreenCapture? CreateScreenCapture() => new FakeScreenCapture();
+        public readonly FakeScreenCapture Capture = new FakeScreenCapture();
+        protected override IScreenCapture? CreateScreenCapture() => Capture;
         protected override IPlayModeController? CreatePlayModeController() => Play;
         protected override IInputSimulator? CreateInputSimulator() => Input;
         protected override IAgentConsent? CreateAgentConsent() => Consent;
@@ -317,11 +318,35 @@ namespace AkerMcp.Loopback
 
     // Returns a real 16x16 PNG (built with ImageSharp, the same lib the server decodes with)
     // so the server's ImageProcessor.NormalizeToJpeg can decode + re-encode it.
-    public sealed class FakeScreenCapture : IScreenCapture
+    public sealed class FakeScreenCapture : IScreenCapture, IViewFraming
     {
         private static readonly byte[] Png = MakePng();
 
-        public (byte[] bytes, string contentType)? CaptureView(string viewType) => (Png, "image/png");
+        /// <summary>What happened, in order: "frame /Path", "capture scene (framed)", "put back".</summary>
+        public readonly List<string> Events = new List<string>();
+        public bool NoSceneView;
+        private bool _framed;
+
+        public (byte[] bytes, string contentType)? CaptureView(string viewType)
+        {
+            lock (Events) Events.Add($"capture {viewType}{(_framed ? " (framed)" : "")}");
+            return (Png, "image/png");
+        }
+
+        public IDisposable FrameInSceneView(ISceneNode node)
+        {
+            if (NoSceneView) throw new InvalidOperationException("No Scene view is open to frame it in.");
+            lock (Events) Events.Add("frame " + node.Path);
+            _framed = true;
+            return new PutBack(this);
+        }
+
+        private sealed class PutBack : IDisposable
+        {
+            private readonly FakeScreenCapture _owner;
+            public PutBack(FakeScreenCapture owner) => _owner = owner;
+            public void Dispose() { _owner._framed = false; lock (_owner.Events) _owner.Events.Add("put back"); }
+        }
 
         private static byte[] MakePng()
         {

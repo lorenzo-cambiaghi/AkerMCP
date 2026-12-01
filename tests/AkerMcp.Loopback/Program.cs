@@ -931,6 +931,28 @@ namespace AkerMcp.Loopback
                 !materials.IsError && Text(materials).Contains("Assets/Materials/Red.mat") && Text(materials).Contains("Blue.mat") && !Text(materials).Contains("Main.unity")
                 && !oneMaterial.IsError && Text(oneMaterial).Contains("Red.mat") && !Text(oneMaterial).Contains("Blue"),
                 Text(materials) + " | " + Text(oneMaterial));
+            // take_screenshot's focus_object: framed in the Scene view for the capture, then put back; no OS fallback.
+            lock (fake.Capture.Events) fake.Capture.Events.Clear();
+            var framedShot = await Call(reg, "take_screenshot", new { focus_object = "/Probe" });
+            string FramingEvents() { lock (fake.Capture.Events) return string.Join(" | ", fake.Capture.Events); }
+            Check("focus_object frames the object, captures the Scene view framed, then puts the view back",
+                !framedShot.IsError && FramingEvents() == "frame /Probe | capture scene (framed) | put back",
+                FramingEvents() + " " + (framedShot.IsError ? Text(framedShot) : ""));
+            var framedGame = await Call(reg, "take_screenshot", new { focus_object = "/Probe", view = "game" });
+            var framedMissing = await Call(reg, "take_screenshot", new { focus_object = "/NoSuchObject" });
+            var framedEmpty = await Call(reg, "take_screenshot", new { focus_object = "" });
+            Check("focus_object refuses the Game view, names a missing object, and is not silently dropped when empty",
+                framedGame.IsError && Text(framedGame).Contains("Scene view") && !Text(framedGame).Contains("..")
+                && framedMissing.IsError && Text(framedMissing).Contains("Object not found: /NoSuchObject")
+                && framedEmpty.IsError && Text(framedEmpty).Contains("focus_object is empty")
+                && !Text(framedGame).Contains("take_framed_screenshot"),
+                Text(framedGame) + " | " + Text(framedMissing) + " | " + Text(framedEmpty));
+            fake.Capture.NoSceneView = true;
+            var framedNoView = await Call(reg, "take_screenshot", new { focus_object = "/Probe" });
+            fake.Capture.NoSceneView = false;
+            Check("a framing the engine could not do is an error, not a picture of the window as it is",
+                framedNoView.IsError && Text(framedNoView).Contains("No Scene view is open"), Text(framedNoView));
+
             var capped = await Call(reg, "search_assets", new { type = "Material", max_results = 1 });
             Check("a capped search says there are more", Text(capped).Contains("\"truncated\":true") && !Text(oneMaterial).Contains("\"truncated\":true"),
                 Text(capped));

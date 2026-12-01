@@ -319,8 +319,9 @@ namespace AkerMcp.Server
                         ""view"": {
                             ""type"": ""string"",
                             ""enum"": [""game"", ""scene""],
-                            ""description"": ""View to capture (default: 'game')""
-                        }
+                            ""description"": ""View to capture (default: 'game', or 'scene' with focus_object)""
+                        },
+                        ""focus_object"": { ""type"": ""string"", ""description"": ""Scene path to frame in the Scene view for this capture"" }
                     }
                 }"),
                 HandleTakeScreenshot,
@@ -1819,11 +1820,28 @@ namespace AkerMcp.Server
         // it normalized to JPEG. Shared by take_screenshot and capture_sequence.
         private async Task<(byte[]? jpeg, string? error)> CaptureFrameJpeg(JsonElement? args, CancellationToken ct)
         {
-            // Strategy 1: engine-internal capture (highest quality)
-            var engineResult = await _engine.ForwardBinaryToolCall(
-                IpcConstants.Methods.TakeScreenshot, args, ct);
+            // Strategy 1: engine-internal capture (highest quality). With focus_object, under a method of its own: a
+            // plugin older than it says "Unknown method" rather than ignoring the argument and returning a view that
+            // was never framed.
+            var focus = ReadString(args, "focus_object");
+            var framed = !string.IsNullOrWhiteSpace(focus);
+            if (!framed && args is JsonElement a && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("focus_object", out _))
+                return (null, "focus_object is empty: name the scene path of the object to frame (e.g. '/Player').");
+            var method = framed ? IpcConstants.Methods.TakeFramedScreenshot : IpcConstants.Methods.TakeScreenshot;
+            var engineResult = await _engine.ForwardBinaryToolCall(method, args, ct);
 
             byte[]? rawImage = engineResult.Bytes;
+
+            // Only the engine can move its editor camera: an OS-level picture of the window would be the view as it is,
+            // not the one asked for, so a framed capture the engine did not make is an error and not a fallback.
+            if (rawImage == null && framed)
+            {
+                var why = engineResult.Error ?? "the engine returned no image";
+                if (why.StartsWith($"InvalidOperationException: Unknown method: {method}", StringComparison.Ordinal))
+                    why = "the engine's AkerMCP plugin is older than focus_object; update the plugin";
+                why = why.Replace(method, "take_screenshot").TrimEnd('.', ' ');
+                return (null, $"Screenshot with focus_object failed: {why}.");
+            }
 
             if (rawImage == null)
             {

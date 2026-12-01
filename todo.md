@@ -174,11 +174,13 @@ Not built:
 - **Builds off the editor thread.** `IBuildManager.Build` is synchronous and called on the main
   thread, so a Godot export or a Stride build holds the editor (Stride now pumps the dispatcher
   meanwhile). The fix is an async contract in Shared/Client, for all three adapters at once.
-- **New tools from the plan** — `take_screenshot` with `focus_object` — and an editor panel with an
-  activity feed and a kill switch. Features, not fixes. (`search_assets` is built: Unity checked in a 6000.6
-  editor, Godot and Stride compiled, not run. `set_properties` is built:
-  one undo step on Unity, checked in a 6000.6 editor; on Stride an outer Quantum transaction, compiled
-  against Game Studio, not yet run there; Godot records no `set_property` undo yet.)
+- **`focus_object` on Godot and Stride.** Unity frames with `SceneView.Frame` and puts the view back
+  (checked in batchmode on a Scene view it creates; the capture itself needs a window on screen). Godot
+  exposes no way to move the editor camera: `Node3DEditorViewport` keeps its own and overwrites the
+  camera's transform. Stride's scene editor has `FocusOnEntityCommand`, but it moves the camera on the
+  game thread, and which captured frame first shows it is unmeasured. Both answer NOT_SUPPORTED.
+  (Built from the same plan: `search_assets`, `set_properties`, Pause AI / Read-only with the activity log
+  on Unity; see the sections above for what has run where.)
 - **ImageSharp stays on 3.1.12.** 3.2.0 fixes six advisories but adds a build-time Six Labors
   licence-key check, which is a licensing decision. Decoding is restricted to PNG and JPEG, so the
   TIFF ones are unreachable; the ICC one needs `IccProfile.Entries`, which nothing reads.

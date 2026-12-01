@@ -69,6 +69,7 @@ public static class AkerMcpEditorChecks
             Section(AssetsAreFoundInspectedAndAssigned);
             Section(PauseAndReadOnlyAnswerFromTheEditor);
             Section(ActivityLogOutlivesThePlugin);
+            Section(FocusObjectFramesAndPutsTheViewBack);
             Section(FailedWriteLeavesNoUndoStep);
         }
         catch (Exception ex)
@@ -613,6 +614,64 @@ public static class AkerMcpEditorChecks
             "the log comes back from SessionState text as it was: " + UnityActivityLog.Save(restored));
         UnityActivityLog.Load(restored, "not json");
         Check(restored.Snapshot().Count == 2, "text it cannot read leaves the log as it was");
+    }
+
+    /// <summary>
+    /// take_screenshot's focus_object on Unity: the bounds of what an object shows, and a Scene view framed on them and
+    /// put back. The capture itself needs a window on screen, which batchmode has not.
+    /// </summary>
+    private static void FocusObjectFramesAndPutsTheViewBack()
+    {
+        var group = new GameObject("FramedGroup");
+        var left = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        left.transform.SetParent(group.transform);
+        left.transform.position = new Vector3(-2, 0, 10);
+        var right = GameObject.CreatePrimitive(PrimitiveType.Cube);
+        right.transform.SetParent(group.transform);
+        right.transform.position = new Vector3(2, 0, 10);
+        var empty = new GameObject("FramedEmpty");
+        empty.transform.position = new Vector3(5, 6, 7);
+        try
+        {
+            var b = UnityScreenCapture.BoundsOf(group);
+            Check(Vector3.Distance(b.center, new Vector3(0, 0, 10)) < 0.01f && Mathf.Abs(b.size.x - 5f) < 0.01f,
+                $"the bounds take in every child's renderer: center {b.center}, size {b.size}");
+            var line = new GameObject("FramedLine").AddComponent<LineRenderer>();
+            line.positionCount = 0;
+            line.transform.SetParent(group.transform);
+            var withLine = UnityScreenCapture.BoundsOf(group);
+            Check(Vector3.Distance(withLine.center, b.center) < 0.01f, $"a renderer with nothing to draw does not stretch the frame to the origin: {withLine.center}");
+            var e = UnityScreenCapture.BoundsOf(empty);
+            Check(e.center == new Vector3(5, 6, 7) && e.size == Vector3.one, "an object with nothing to show is a unit cube at its position");
+
+            SceneView? sv = null;
+            try { sv = ScriptableObject.CreateInstance<SceneView>(); }
+            catch (Exception ex) { Debug.Log("[checks] no SceneView in batchmode: " + ex.Message); }
+            if (sv == null) return;
+            try
+            {
+                sv.LookAtDirect(new Vector3(100, 0, 0), Quaternion.Euler(30, 45, 0), 3f);
+                var before = (sv.pivot, sv.rotation, sv.size);
+                var cameraBefore = sv.camera != null ? sv.camera.transform.position : Vector3.zero;
+                using (UnityScreenCapture.Frame(sv, b))
+                {
+                    Check(Vector3.Distance(sv.pivot, b.center) < 0.01f, $"framing moves the Scene view onto the object: pivot {sv.pivot}");
+                    // The camera render path reads the camera as it is: it must already look at the object.
+                    Check(sv.camera != null && Vector3.Distance(sv.camera.transform.position + sv.camera.transform.forward * sv.cameraDistance, b.center) < 0.05f,
+                        $"and its camera already looks at it, before the view draws again: camera at {(sv.camera != null ? sv.camera.transform.position.ToString() : "none")}");
+                }
+                Check(Vector3.Distance(sv.pivot, before.pivot) < 0.01f && Quaternion.Angle(sv.rotation, before.rotation) < 0.1f
+                      && Mathf.Abs(sv.size - before.size) < 0.01f, $"and the view is put back after the capture: pivot {sv.pivot}, size {sv.size}");
+                Check(sv.camera != null && Vector3.Distance(sv.camera.transform.position + sv.camera.transform.forward * sv.cameraDistance, before.pivot) < 0.05f,
+                    $"camera included: {(sv.camera != null ? sv.camera.transform.position.ToString() : "none")} (was {cameraBefore})");
+            }
+            finally { UnityEngine.Object.DestroyImmediate(sv); }
+        }
+        finally
+        {
+            UnityEngine.Object.DestroyImmediate(group);
+            UnityEngine.Object.DestroyImmediate(empty);
+        }
     }
 
     private static void FailedWriteLeavesNoUndoStep()

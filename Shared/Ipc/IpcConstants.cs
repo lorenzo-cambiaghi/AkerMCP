@@ -61,6 +61,8 @@ namespace AkerMcp.Shared.Ipc
             public const string SelectObject = "select_object";
             public const string GetSelection = "get_selection";
             public const string TakeScreenshot = "take_screenshot";
+            /// <summary>take_screenshot with focus_object: frames that object in the scene view for the capture.</summary>
+            public const string TakeFramedScreenshot = "take_framed_screenshot";
             public const string GetWindowInfo = "get_window_info";
             public const string ImportSprite = "import_sprite";
             public const string NewScene = "new_scene";

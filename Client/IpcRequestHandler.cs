@@ -160,7 +160,7 @@ namespace AkerMcp.Client
             IpcConstants.Methods.GetCompileStatus, IpcConstants.Methods.GetCompileErrors, IpcConstants.Methods.GetConsoleLogs,
             IpcConstants.Methods.GetSelection, IpcConstants.Methods.TakeScreenshot, IpcConstants.Methods.GetWindowInfo,
             IpcConstants.Methods.GetPlayState, IpcConstants.Methods.ListPlatforms, IpcConstants.Methods.GetPlatformSettings,
-            IpcConstants.Methods.SearchAssets,
+            IpcConstants.Methods.SearchAssets, IpcConstants.Methods.TakeFramedScreenshot,
         };
 
         /// <summary>The server's own housekeeping, polled several times a second: it would push the AI's calls out of the log.</summary>
@@ -204,7 +204,7 @@ namespace AkerMcp.Client
                 using var doc = JsonDocument.Parse(request.Payload);
                 var args = doc.RootElement;
                 if (args.ValueKind != JsonValueKind.Object) return null;
-                foreach (var name in new[] { "object_path", "target", "path", "scene_path", "save_path", "query" })
+                foreach (var name in new[] { "object_path", "target", "path", "scene_path", "save_path", "query", "focus_object" })
                     if (args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String && !string.IsNullOrEmpty(v.GetString()))
                         return v.GetString() + (args.TryGetProperty("property_path", out var p) && p.ValueKind == JsonValueKind.String ? " " + p.GetString() : "");
                 if (args.TryGetProperty("edits", out var edits) && edits.ValueKind == JsonValueKind.Array)
@@ -226,7 +226,7 @@ namespace AkerMcp.Client
             try
             {
                 // Binary response paths bypass the string-based switch
-                if (request.Method == IpcConstants.Methods.TakeScreenshot)
+                if (request.Method == IpcConstants.Methods.TakeScreenshot || request.Method == IpcConstants.Methods.TakeFramedScreenshot)
                     return await HandleTakeScreenshot(request, ct);
 
                 // Inbound-binary path: carries raw PNG bytes in request.Binary and
@@ -330,11 +330,35 @@ namespace AkerMcp.Client
                     "Engine does not implement IScreenCapture.");
 
             var args = ParseArgs(request);
-            var viewType = args.TryGetProperty("view", out var v)
-                ? v.GetString() ?? "game" : "game";
+            // take_framed_screenshot is take_screenshot with focus_object, under a name of its own: a plugin older than
+            // focus_object answers "Unknown method" instead of a picture that was never framed.
+            var framed = request.Method == IpcConstants.Methods.TakeFramedScreenshot;
+            var focus = args.TryGetProperty("focus_object", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
+            var viewType = args.TryGetProperty("view", out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() ?? "game" : framed ? "scene" : "game";
+            IViewFraming? framing = null;
+            if (framed)
+            {
+                if (string.IsNullOrWhiteSpace(focus))
+                    return IpcResponse.Fail(request.Id, "focus_object is empty: name the scene path of the object to frame.");
+                if (viewType != "scene")
+                    return IpcResponse.Fail(request.Id,
+                        "focus_object frames the Scene view; the Game view shows what the game's camera sees. Pass view 'scene', " +
+                        "or move the game camera with set_property.");
+                framing = _screenCapture as IViewFraming;
+                if (framing == null)
+                    return IpcResponse.FailWithCode(request.Id, IpcConstants.ErrorCodes.NotSupported,
+                        "This engine cannot frame an object in its editor view (focus_object). Take the screenshot without it, " +
+                        "or move the editor camera with execute.");
+            }
 
-            var captured = await _dispatcher.RunOnMainThread(
-                () => _screenCapture.CaptureView(viewType), ct);
+            var captured = await _dispatcher.RunOnMainThread(() =>
+            {
+                if (framing == null) return _screenCapture.CaptureView(viewType);
+                var node = _sceneGraph.GetNode(focus!) ?? throw new RequestFailure($"Object not found: {focus}");
+                using (framing.FrameInSceneView(node))
+                    return _screenCapture.CaptureView(viewType);
+            }, ct);
 
             if (captured == null)
                 return IpcResponse.Fail(request.Id, "Engine capture returned null.");

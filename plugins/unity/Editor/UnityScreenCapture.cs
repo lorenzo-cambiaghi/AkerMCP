@@ -6,8 +6,98 @@ using AkerMcp.Shared.Abstraction;
 
 namespace AkerMcp.Unity
 {
-    public class UnityScreenCapture : IScreenCapture
+    public class UnityScreenCapture : IScreenCapture, IViewFraming
     {
+        // ---- focus_object ---------------------------------------------------------------------------------------
+
+        public System.IDisposable FrameInSceneView(ISceneNode node)
+        {
+            var go = node.UnderlyingObject as GameObject ?? (node.UnderlyingObject as Component)?.gameObject
+                ?? throw new System.InvalidOperationException($"'{node.Path}' is not a scene object to frame.");
+            var sv = ActiveSceneView()
+                ?? throw new System.InvalidOperationException("No Scene view is open to frame it in: open one (Window > General > Scene).");
+            return Frame(sv, BoundsOf(go));
+        }
+
+        /// <summary>
+        /// Frames <paramref name="bounds"/> in <paramref name="sv"/> at once (no animation: the capture follows right
+        /// away), as pressing F does; disposing the result puts the view's pivot, rotation and size back.
+        /// </summary>
+        public static System.IDisposable Frame(SceneView sv, Bounds bounds)
+        {
+            var pivot = sv.pivot;
+            var rotation = sv.rotation;
+            var size = sv.size;
+            if (!sv.Frame(bounds, true))
+                throw new System.InvalidOperationException($"The object's bounds cannot be framed ({bounds.center}, size {bounds.size}).");
+            SyncCamera(sv);
+            return new PutBack(() =>
+            {
+                sv.LookAtDirect(pivot, rotation, size);
+                SyncCamera(sv);
+                sv.Repaint();
+            });
+        }
+
+        // Frame and LookAtDirect set the view's pivot, rotation and size; its camera follows only when the view next
+        // draws. A capture right after reads the camera as it is (the camera render path), so it is placed here, where
+        // the view's next draw would put it: back from the pivot along the view direction by the view's distance.
+        private static void SyncCamera(SceneView sv)
+        {
+            var camera = sv.camera;
+            if (camera == null) return;
+            camera.transform.SetPositionAndRotation(sv.pivot - sv.rotation * Vector3.forward * sv.cameraDistance, sv.rotation);
+        }
+
+        /// <summary>
+        /// What the object shows, children included: its renderers, else its colliders (2D or 3D), else a UI rect; an
+        /// object with none of these (an empty, a light) is framed as a unit cube around its position.
+        /// </summary>
+        public static Bounds BoundsOf(GameObject go)
+        {
+            Bounds? total = null;
+            void Add(Bounds b) { if (total is Bounds t) { t.Encapsulate(b); total = t; } else total = b; }
+
+            // Particles and VFX can spread far past the object; a renderer with nothing to draw yet (an empty line, a
+            // trail in edit mode) reports zero bounds at the origin, which would stretch the frame to it.
+            foreach (var r in go.GetComponentsInChildren<Renderer>())
+                if (r.enabled && !(r is ParticleSystemRenderer) && r.GetType().Name != "VFXRenderer" && r.bounds.size != Vector3.zero)
+                    Add(r.bounds);
+            if (total == null && go.GetComponentInChildren<Collider>() != null)
+            {
+                Physics.SyncTransforms(); // collider bounds lag a transform moved in edit mode
+                foreach (var c in go.GetComponentsInChildren<Collider>()) if (c.enabled) Add(c.bounds);
+            }
+            if (total == null)
+                foreach (var c in go.GetComponentsInChildren<Collider2D>()) if (c.enabled) Add(c.bounds);
+            if (total == null && go.transform is RectTransform rect)
+            {
+                var corners = new Vector3[4];
+                rect.GetWorldCorners(corners);
+                var b = new Bounds(corners[0], Vector3.zero);
+                for (int i = 1; i < 4; i++) b.Encapsulate(corners[i]);
+                Add(b);
+            }
+            return total ?? new Bounds(go.transform.position, Vector3.one);
+        }
+
+        private sealed class PutBack : System.IDisposable
+        {
+            private System.Action? _undo;
+            public PutBack(System.Action undo) => _undo = undo;
+            public void Dispose() { _undo?.Invoke(); _undo = null; }
+        }
+
+        // The Scene view a capture reads: the last one used, else the first open.
+        private static SceneView? ActiveSceneView()
+        {
+            var sv = SceneView.lastActiveSceneView;
+            if (sv == null) sv = SceneView.sceneViews.Count > 0 ? (SceneView)SceneView.sceneViews[0] : null;
+            return sv;
+        }
+
+        // ---- capture --------------------------------------------------------------------------------------------
+
         public (byte[] bytes, string contentType)? CaptureView(string viewType)
         {
             byte[]? png = viewType switch
@@ -242,8 +332,7 @@ namespace AkerMcp.Unity
 
         private byte[]? CaptureSceneView()
         {
-            var sv = SceneView.lastActiveSceneView;
-            if (sv == null) sv = SceneView.sceneViews.Count > 0 ? (SceneView)SceneView.sceneViews[0] : null;
+            var sv = ActiveSceneView();
             if (sv == null) return null;
 
             // Preferred path: grab the actual rendered pixels of the SceneView panel,
@@ -266,6 +355,9 @@ namespace AkerMcp.Unity
                 BindingFlags.NonPublic | BindingFlags.Instance);
             var guiView = parentField?.GetValue(sv);
             if (guiView == null) return null;
+            // GrabPixels reads the whole dock area: with the Scene view's tab behind another (the Game view, in Play
+            // Mode's default layout) it would return that tab's pixels as the Scene view. The camera render then.
+            if (!IsFrontTab(guiView, sv)) return null;
 
             // GrabPixels is declared internal on the base GUIView, while m_Parent's runtime
             // type is a derived view (e.g. DockArea). Reflection does not surface inherited

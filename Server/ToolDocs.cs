@@ -50,7 +50,8 @@ namespace AkerMcp.Server
 
             ["take_screenshot"] =
                 "Screenshot of the editor as JPEG (max 1920 px, quality 85). view='game' (default) is " +
-                "what the player sees, 'scene' is the editor view with gizmos. Use it after visual " +
+                "what the player sees, 'scene' is the editor view with gizmos. focus_object (a scene path) frames " +
+                "that object in the Scene view for this one capture and puts the view back (Unity). Use it after visual " +
                 "changes (placement, materials, lighting, UI, spawned content), not for non-visual " +
                 "properties and not to check compilation.",
 
