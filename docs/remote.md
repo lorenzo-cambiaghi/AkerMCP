@@ -17,8 +17,8 @@ The plug is the only part written per engine, in the engine's own language. This
 > in C# that speaks the protocol as a JavaScript one would. The first plug for a real engine is three.js
 > ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome; the
 > second is C++ ([`plugs/cpp`](../plugs/cpp/README.md)), run end to end with a small engine of its own; the third is
-> Blender ([`plugs/blender`](../plugs/blender/README.md)), run end to end in Blender 4.5 with and without its window. All
-> of it has only run on Windows.
+> Blender ([`plugs/blender`](../plugs/blender/README.md)), run end to end in Blender 4.5 with and without its window; the
+> fourth is Unreal Editor ([`plugs/unreal`](../plugs/unreal/README.md)). All of it has only run on Windows.
 
 ## Running it
 
@@ -238,6 +238,17 @@ An addon in Python and the standard library ([`plugs/blender`](../plugs/blender/
 by their parent chain, their transform, modifiers, material and camera or light data as properties, `execute` and the
 probes in Python with `bpy`, the camera's render or the 3D viewport as screenshots, the timeline as play, and methods
 that export an object as GLB or FBX into a game project's folder. Requests run on Blender's main thread from a timer.
+
+## Unreal Editor: `plugs/unreal`
+
+Python in the editor ([`plugs/unreal`](../plugs/unreal/README.md)), in the project's `Content/Python`: the level's actors
+by label along their attach chain, their transform, components and editor properties, `execute` and the probes in Python
+with `unreal`, the level viewport's screenshot, and Play In Editor with the game's own pause and frame steps. Each change
+is one transaction of the editor's undo. Requests run on the game thread from a Slate post-tick callback; a screenshot,
+which the editor writes a frame later, is answered when it is there.
+
+The Blender addon and the Unreal plug share their Python core (`plugs/python/akermcp_core`: the WebSocket, the protocol
+and its main-thread pump, execute and evaluate), each carrying a copy so that it installs as one folder.
 
 ## Not bridged yet
 

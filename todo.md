@@ -273,6 +273,30 @@ stderr tee, the frame put back on exit, the camera in place of a viewport there 
       past the bridge's 20 s once, and the server fell back to an OS capture of a window there was not.
 - Not served: input, `create_sprite`/`create_sound`, scene files. A name with a `/` cannot be reached by path.
 
+### Unreal Editor (`plugs/unreal`)
+
+Seen working with Unreal Engine 5.8 on Windows, by `plugs/unreal/test/e2e.mjs` (21 checks): a probe project made in a
+temporary folder (the Python plugin on, the basic template level, the plug in `Content/Python`, connected from
+`init_unreal.py`), the editor driven through the server. Create and query by label and by class; inspect with the mesh
+component's own properties first; the location whole and by member, a rotator by one member, a component struct's
+member with the actor's transform following; an enum value refused; one undo naming a renamed actor back; `execute` in
+Python with its error's line and a loop stopped at `timeout_ms`; probes; `set_material` and a method of the actor's own
+class; the level viewport's screenshot with and without gizmos and during Play In Editor; Play In Editor paused (no
+game frame while paused) and stepped exactly five frames; attach under a parent and delete; selection; stderr.
+
+The first run found that `get_editor_property` can hand back the property's own memory: a member changed on it was in
+the component before the undo snapshot, and the write that followed, seeing no change, notified nothing, so the
+transform did not follow. The struct is copied, `modify()` comes first, and the write always notifies.
+
+Each seen failing with its fix sabotaged: that copy and notification, the game frames counted only when unpaused, the
+step answered on a later frame, the screenshot answered when written, the transaction around a write, the component's
+own properties first.
+
+- [ ] **By hand, in a real project**: copied into `Content/Python` and started from the Output Log; only the probe project
+      was run, opened by the test. Unreal 5.4 to 5.7 not run.
+- Not served: input, `create_sprite`/`create_sound`, level files; the editor's Output Log does not reach
+  `get_console_logs` (Python cannot listen to it), only Python's stderr.
+
 ### After an outside review (December 2026)
 
 A review by another model (Gemini, through Antigravity) of the five commits above found 31 defects and as many small

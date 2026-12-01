@@ -1,11 +1,11 @@
-# AkerMCP — Live MCP Server for Unity, Godot 4, Stride, three.js & Blender
+# AkerMCP — Live MCP Server for Unity, Godot 4, Stride, Unreal, three.js & Blender
 
 [![CI](https://github.com/lorenzo-cambiaghi/AkerMCP/actions/workflows/ci.yml/badge.svg)](https://github.com/lorenzo-cambiaghi/AkerMCP/actions/workflows/ci.yml)
 [![Release](https://img.shields.io/github/v/release/lorenzo-cambiaghi/AkerMCP)](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest)
 [![npm](https://img.shields.io/npm/v/aker-mcp)](https://www.npmjs.com/package/aker-mcp)
 [![License](https://img.shields.io/badge/license-Apache%202.0-blue.svg)](LICENSE)
 [![MCP](https://img.shields.io/badge/MCP-compatible-green.svg)](https://modelcontextprotocol.io)
-[![Engines](https://img.shields.io/badge/engines-Unity%20%7C%20Godot%204%20%7C%20Stride%20%7C%20three.js%20%7C%20Blender%20%7C%20C%2B%2B-orange.svg)](#supported-engines)
+[![Engines](https://img.shields.io/badge/engines-Unity%20%7C%20Godot%204%20%7C%20Stride%20%7C%20Unreal%20%7C%20three.js%20%7C%20Blender%20%7C%20C%2B%2B-orange.svg)](#supported-engines)
 [![.NET 8](https://img.shields.io/badge/.NET-8.0-512BD4.svg)](https://dotnet.microsoft.com)
 
 **Give Claude Code, Codex, Cursor, Copilot, Cline, Windsurf or Antigravity eyes and hands inside your running game editor:** read and change the live scene, run C# on the editor's main thread, look at the result, play the game and check what happened.
@@ -19,13 +19,13 @@
   <img src="docs/images/unity-execution-demo.png" alt="AkerMCP in Unity: a ring of spheres spawned by one execute call" width="880">
 </p>
 
-AkerMCP is an MCP server that runs on your machine, next to the editor, and lets an AI client (Claude Code, Codex, Cursor, Copilot, Cline, Antigravity, any stdio MCP client) work inside a running C# game editor: read the scene, change it (`create`, `delete` and `set_property` are steps in the editor's undo history; on Godot `set_property` is, compiled and not yet seen running in its editor), run C# on the editor's main thread, take a screenshot, enter play mode and check what happened. One server and one tool set: Unity, Godot and Stride Game Studio through a small adapter each over the same core, and engines that are not C# editors (a three.js app, Blender, an engine written in C++) through a bridge and a plug in their own language.
+AkerMCP is an MCP server that runs on your machine, next to the editor, and lets an AI client (Claude Code, Codex, Cursor, Copilot, Cline, Antigravity, any stdio MCP client) work inside a running C# game editor: read the scene, change it (`create`, `delete` and `set_property` are steps in the editor's undo history; on Godot `set_property` is, compiled and not yet seen running in its editor), run C# on the editor's main thread, take a screenshot, enter play mode and check what happened. One server and one tool set: Unity, Godot and Stride Game Studio through a small adapter each over the same core, and engines that are not C# editors (Unreal Editor, a three.js app, Blender, an engine written in C++) through a bridge and a plug in their own language.
 
 ## Why AkerMCP?
 
 - **Real debugging, not just spawning cubes.** `execute` compiles and runs any C# against the live editor, with `using` lines and type declarations hoisted, so a helper class or a MonoBehaviour is written and attached in one call. `take_screenshot` shows the result with the editor's gizmos. `playtest` drives input and evaluates C# assertions at exact moments on the timeline, all inside one call, which is the only way to catch a transient as short as the top of a jump arc.
 - **Generic tools, not one per operation.** Forty-four tools built on reflection and Roslyn instead of a hand-written tool per engine API, layered so the model pays only for what it uses: `core` (14 tools, about 2,300 tokens of definitions), `standard` (29, the default), `full` (44, with sprite and audio authoring, `playtest`, builds and `ui_action`).
-- **One tool set, many engines.** The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here what you learn driving Unity works unchanged in Godot, in Stride Game Studio, in a three.js page, in Blender and in an engine of your own written in C++.
+- **One tool set, many engines.** The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here what you learn driving Unity works unchanged in Godot, in Stride Game Studio, in Unreal Editor, in a three.js page, in Blender and in an engine of your own written in C++.
 - **Placeholder art and audio, made on your machine.** `create_sprite` turns a JSON shape spec into a PNG sprite, `create_sound` is a full sfxr voice and `create_music` a tracker over it, or over sampled instruments (MIT FluidR3). No cloud service, no account. **[▶ Listen to what it generates](https://lorenzo-cambiaghi.github.io/AkerMCP/audio-samples.html)**.
 - **Set up in one click.** **Connect** installs the server and connects your AI client, with no Node.js, no .NET and no JSON to edit: in Unity under **Window → AkerMcp**, in Godot in the **AkerMCP** tab of the bottom panel, in Stride under **AkerMCP → AI clients**. From any terminal, `setup` does the same for every AI client it finds.
 
@@ -78,6 +78,7 @@ the probes of `sample_state`, `assert_state` and `playtest` in the engine's own 
 | Plug | `execute` and probes | Screenshots | Play (enter · pause · step) | Input | Seen working |
 |---|---|---|---|---|---|
 | **[three.js](plugs/three/README.md)**: `aker-mcp three <url>` puts it in the page with nothing installed in the app, or `attach()` from its code | JavaScript | the page, its HTML included | the `requestAnimationFrame` loop, frozen and let through a frame at a time | the browser's own keys and mouse | end to end in a headless Chrome |
+| **[Unreal Editor](plugs/unreal/README.md)** (5.x), Python in the project's `Content/Python` | Python with `unreal` | the level viewport, with or without the editor's gizmos, or the game during Play In Editor | Play In Editor, with the game's own pause and exact frame steps | — | Unreal 5.8 |
 | **[Blender](plugs/blender/README.md)** (4.2+), an addon | Python with `bpy` | the camera's render or the 3D viewport | the timeline | — | Blender 4.5, with and without its window |
 | **[C++](plugs/cpp/README.md)**: one header, `akermcp_plug.hpp`, for an engine of your own | none: probes are paths, `/Player:position.y` | what the engine renders | what the engine implements | what the engine implements | an example engine, built with MSVC |
 
@@ -123,7 +124,7 @@ With more than one editor open, ask the AI to call `engine_status` and pin one b
 | **[Installing and connecting](docs/setup.md)** | Every setup step per engine (Godot `.csproj`, Stride Launcher and from-source), the Unity window, `setup`/`doctor`, manual client configs, updating |
 | **[MCP tools and resources](docs/tools.md)** | All 44 tools and the three profiles, `execute`, the runtime loop and `playtest`, `ui_action` and editor consent, how screenshots work, macOS permissions, property paths |
 | **[Sprites, sound and music](docs/audio-and-sprites.md)** | Why AkerMCP makes its own placeholder assets, the SoundFont licence choice, a level theme in one call |
-| **[Engines through the bridge](docs/remote.md)** | `aker-mcp remote`, who may connect, the protocol a plug speaks, and the three.js, Blender and C++ plugs |
+| **[Engines through the bridge](docs/remote.md)** | `aker-mcp remote`, who may connect, the protocol a plug speaks, and the three.js, Unreal, Blender and C++ plugs |
 | **[How it works](docs/architecture.md)** | Under the hood, the type system, an example session, the architecture, writing an adapter for another engine, how the model learns the tools |
 | **[Two sessions, as they happened](docs/case-studies.md)** | The GPU bug above in full, and a Shader Graph built and proven by the model |
 | **[Verifying and troubleshooting](docs/troubleshooting.md)** | Checking the connection, common problems, building from source, packaging a release |
