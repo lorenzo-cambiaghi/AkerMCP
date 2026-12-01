@@ -31,7 +31,7 @@ namespace AkerMcp.StrideAdapter
         // inherits it. The hook leaves non-Game Studio processes at once, but a build we
         // start ourselves need not even load it (and map the DLL for the life of the
         // MSBuild nodes). Only our entry goes: someone else's hooks are not ours to drop.
-        private static void DropOurStartupHook(ProcessStartInfo psi)
+        internal static void DropOurStartupHook(ProcessStartInfo psi)
         {
             if (!psi.Environment.TryGetValue("DOTNET_STARTUP_HOOKS", out var hooks) || string.IsNullOrEmpty(hooks))
                 return;

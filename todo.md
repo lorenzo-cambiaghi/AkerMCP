@@ -365,9 +365,19 @@ the capture going the OS way, the temporary frame files left, the dock's button 
 - Not in scope: `sample_state` and `assert_state` evaluate in the editor, so on Godot they read the edited scene, not
   the running game; input still goes the OS-level way into the game's window.
 
+## Stride: play (December 2026)
+
+Seen working in a Game Studio built from source (4.3 dev), on a copy of a game made from Stride's template, by
+`tests/stride-play/e2e.mjs` (7 checks): `enter_play` builds the Windows project and runs the game, `get_play_state` reports
+its process and its window's title, `list_windows` and `capture_window` find that window, pause says why it cannot,
+`exit_play` closes the game. Seen failing with the executable not found in the build's output, with no wait for the
+window, and with the game left running.
+
+- [ ] **Game Studio from the Launcher** (`install-stride-wrapper.ps1`) was not run; nor a game that takes long to close
+      (ended with its tree after five seconds), nor one whose build fails.
+
 ## After the November 2026 review: not built, and why
 
-- **Stride play mode.** Play in a stock Game Studio is only build + `Process.Start`.
 - **`focus_object` on Godot and Stride.** Unity frames with `SceneView.Frame` and puts the view back
   (checked in batchmode on a Scene view it creates; the capture itself needs a window on screen). Godot
   exposes no way to move the editor camera: `Node3DEditorViewport` keeps its own and overwrites the
