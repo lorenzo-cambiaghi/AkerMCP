@@ -171,8 +171,8 @@ the release, the zip unpacked by Unity's Mono, a config written and read back. W
 
 Not built:
 
-- **Godot and Stride have no Connect button.** They use `AkerMcp.Server setup`; a Godot dock or a
-  Game Studio menu would reuse `Shared/Setup` as the Unity window does.
+- **Stride has no Connect button.** It uses `AkerMcp.Server setup`; a Game Studio menu would reuse
+  `Shared/Setup` as the Unity window and the Godot dock do.
 
 ## `aker-mcp remote`: tested with a plug written for the test, and with three.js
 
@@ -311,12 +311,39 @@ by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`
 engine. They go out in `initialize` and `tools/list`, before any engine has connected, and the server announces no
 `list_changed`; the language is in `engine_status`, and the probes route by it on their own.
 
+## Godot: the running game, and the dock (December 2026)
+
+Seen working in a Godot 4.7.2 .NET editor, opened on a probe game by `tests/godot-runtime/e2e.mjs` (15 checks; the
+project is built in a temporary folder for the editor's own Godot.NET.Sdk, and the addon linked from plugins/godot):
+
+- **The running game, through the editor's debugger** (`GodotDebuggerBridge`, an `EditorDebuggerPlugin`), with the
+  messages the Game view sends: `set_play_pause` suspends the game process (no frame runs while it is), `play_step 5`
+  runs exactly five frames and answers once they have run, `take_screenshot` `view: "game"` is the frame the game
+  takes of itself (640x360, the probe's viewport, with no OS-level fallback in the server's log), and the game's prints,
+  warnings and errors reach `get_console_logs` marked `[game]`. Pause, step and the capture wait for the game, whose
+  answers come through the editor's main thread: they are called off it, through two optional interfaces in Shared
+  (`IAsyncPlayModeController`, `IAsyncScreenCapture`) that the Client prefers when an engine has them.
+- **The editor's own console** (`GodotEditorLogger`, `OS.AddLogger`, Godot 4.5+): a bare `GD.Print`, execute's `Log()`
+  and `GD.PushError` each reach it once.
+- **The AkerMCP dock** (AKER-13): status, Start/Stop, one button per AI client (Connect, Update, Apply, Disconnect),
+  Advanced (execute, profile, pipe, server folder), on `Shared/Setup` as Unity's window. Connect and Disconnect were
+  pressed for Codex, with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders: the config is written pointed at the
+  server of the plugin's version, then the entry taken out. From 4.6 it is an `EditorDock` (the bottom panel by
+  default), before it the bottom panel.
+
+Each seen failing with its fix sabotaged: the barrier of each step and the last one (the probe's frames take 40 ms on
+purpose: at 60 a second the last frame was always done before anyone looked), the consoles' signals, a line logged twice,
+the capture going the OS way, the temporary frame files left, the dock's button and its rows not redrawn.
+
+- [ ] **Godot 4.4 and 4.5/4.6.** The step and the capture wait on `scene:rq_screenshot` (4.5+); on 4.4 a step gives each
+      frame 100 ms, unconfirmed, and the capture is the OS's. Only 4.7.2 was run; 4.4.1 and 4.7.2 compile.
+- [ ] **The dock by hand.** Drawn and pressed through `execute`, never looked at or clicked; the download path of
+      Connect (no server installed) was not run.
+- Not in scope: `sample_state` and `assert_state` evaluate in the editor, so on Godot they read the edited scene, not
+  the running game; input still goes the OS-level way into the game's window.
+
 ## After the November 2026 review: not built, and why
 
-- **Godot engine log capture (4.5+).** A `Godot.Logger` subclass registered with `OS.AddLogger`,
-  compiled under `GODOT4_5_OR_GREATER`; the sample is on 4.4, where the API does not exist.
-- **Godot runtime companion** (`EditorDebuggerPlugin`): pause/step via `scene:suspend_changed` and
-  `scene:next_frame` exist since 4.4, the in-game screenshot message only since 4.5.
 - **Stride play mode.** Play in a stock Game Studio is only build + `Process.Start`.
 - **`focus_object` on Godot and Stride.** Unity frames with `SceneView.Frame` and puts the view back
   (checked in batchmode on a Scene view it creates; the capture itself needs a window on screen). Godot

@@ -1,7 +1,8 @@
 // End to end against a real Godot editor (4.5 or later, .NET build): the AkerMcp addon, a small probe game, and the MCP
 // server over stdio, driven through its tools as an AI client would. It checks what goes through the editor's debugger:
-// the running game's console, pause and step of the game process, and a frame the game takes of itself; and the
-// editor's own console through OS.AddLogger.
+// the running game's console, pause and step of the game process, and a frame the game takes of itself; the editor's
+// own console through OS.AddLogger; and the AkerMCP dock's Connect and Disconnect, pressed for Codex with CODEX_HOME and
+// AKER_MCP_HOME pointed at temporary folders (no real AI client's config is written).
 //
 //   dotnet build AkerMcp.sln -c Release
 //   node tests/godot-runtime/e2e.mjs --godot <Godot_v4.x-stable_mono_win64.exe> [--shots <folder>] [--keep]
@@ -10,7 +11,7 @@
 // for the editor's own Godot.NET.Sdk (taken from its GodotSharp/Tools/nupkgs), and addons/aker_mcp linked to plugins/godot.
 import { spawn, spawnSync } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -69,6 +70,16 @@ const stateIn = (t) => json(t.slice(t.indexOf('{')));
 
 // ---- the project -------------------------------------------------------------------------------------------------
 project = mkdtempSync(join(tmpdir(), 'aker-godot-runtime-'));
+// Codex's config and the per-user server folder, both temporary: the dock's Connect writes there and nowhere else. The
+// server of the plugin's version is "installed" there (a placeholder file), so Connect has nothing to download.
+const homes = join(project, '.homes');
+const codexHome = join(homes, 'codex');
+const akerHome = join(homes, 'aker');
+const pluginVersion = /version="([^"]+)"/.exec(readFileSync(join(repo, 'plugins', 'godot', 'plugin.cfg'), 'utf8'))[1];
+const installed = join(akerHome, 'v' + pluginVersion, 'win-x64', 'AkerMcp.Server.exe');
+mkdirSync(codexHome, { recursive: true });
+mkdirSync(dirname(installed), { recursive: true });
+writeFileSync(installed, 'placeholder');
 cpSync(join(here, 'game'), project, { recursive: true });
 writeFileSync(join(project, 'AkerRuntimeProbe.csproj'), `<Project Sdk="Godot.NET.Sdk/${sdk}">
   <PropertyGroup>
@@ -116,7 +127,7 @@ const call = async (name, args = {}) => {
 await rpc('initialize', { protocolVersion: '2025-03-26', capabilities: {}, clientInfo: { name: 'godot-runtime-e2e', version: '0' } });
 server.stdin.write(JSON.stringify({ jsonrpc: '2.0', method: 'notifications/initialized' }) + '\n');
 
-const editor = spawn(godot, ['--editor', '--path', project], { stdio: 'ignore' });
+const editor = spawn(godot, ['--editor', '--path', project], { stdio: 'ignore', env: { ...process.env, CODEX_HOME: codexHome, AKER_MCP_HOME: akerHome } });
 kids.push(editor);
 
 let status = '';
@@ -198,5 +209,32 @@ const after = json((await call('get_play_state')).text);
 check('exit_play stops the game', stopped?.isPlaying === false && after?.isPlaying === false, JSON.stringify(after));
 const notRunning = await call('set_play_pause', { paused: true });
 check('pause with no game running says so', /No game is running/.test(notRunning.text), notRunning.text);
+
+// ---- the dock ----------------------------------------------------------------------------------------------------
+// Its Codex row's button, pressed as a click would: the row and the button are found by name, as the dock builds them.
+const press = async (expected) => {
+  const r = await call('execute', { code: `
+var dock = EditorInterface.Singleton.GetBaseControl().FindChild("AkerMcpDock", true, false);
+if (dock == null) return "no dock";
+var row = dock.FindChild("codex", true, false);
+if (row == null) return "no codex row";
+var button = row.FindChild("Action", true, false) as Button;
+if (button == null) return "no button";
+var label = button.Text;
+if (label != "${expected}") return "button says " + label;
+button.EmitSignal(BaseButton.SignalName.Pressed);
+var path = System.IO.Path.Combine(System.Environment.GetEnvironmentVariable("CODEX_HOME"), "config.toml");
+return label + "|" + (System.IO.File.Exists(path) ? System.IO.File.ReadAllText(path) : "(no file)");` });
+  // execute answers {success, returnValue, ...}: the value is the string returned.
+  return json(r.text)?.returnValue ?? r.text;
+};
+const connected = await press('Connect');
+const exeInToml = installed.replace(/\\/g, '\\\\');
+check('the dock\'s Connect writes Codex\'s config, pointed at the server of the plugin\'s version',
+  /^"?Connect\|/.test(connected) && connected.includes('game-engine') && (connected.includes(exeInToml) || connected.includes(installed)),
+  connected);
+const disconnected = await press('Disconnect');
+check('and Disconnect, on the row as it is redrawn, takes the entry out', /^"?Disconnect\|/.test(disconnected) && !disconnected.includes('game-engine'),
+  disconnected);
 
 finish();
