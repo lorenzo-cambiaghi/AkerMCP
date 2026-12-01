@@ -41,7 +41,9 @@ namespace AkerMcp.Server
                       "('Light.color.r'), structs are JSON objects ({\"x\":1,\"y\":2,\"z\":3}). " +
                       "Scene paths are case-sensitive, forward slashes from the root; `query` finds objects by " +
                       "name pattern, type or tag. " +
-                      "`execute` runs C# through Roslyn: state does not persist between calls, always return a " +
+                      "`execute` runs C# through Roslyn (an engine bridged by `aker-mcp remote` takes its own " +
+                      "language, the `executeLanguage` of `engine_status`, and so do the probes of `sample_state` " +
+                      "and `assert_state`): state does not persist between calls, always return a " +
                       "value, put `using` lines at the top, default timeout 5 s (`timeout_ms`). After writing or " +
                       "editing a script call `refresh_scripts`; its result includes the compile errors. ");
             if (has.Contains("set_properties"))
@@ -67,7 +69,8 @@ namespace AkerMcp.Server
 
         public const string Guide = @"# AkerMCP guide
 
-You are driving a C# game editor (Unity, Godot or Stride) through the AkerMCP tools. The
+You are driving a game editor (Unity, Godot or Stride, or an engine bridged by
+`aker-mcp remote`) through the AkerMCP tools. The
 engine executes every call on its main thread and answers with the real state, so treat
 the answers as truth and your assumptions as guesses to be checked.
 
@@ -148,6 +151,12 @@ Always `return` something meaningful; a script that returns nothing gives you no
 feedback. The default timeout is 5 seconds (`timeout_ms` to extend). The timeout only
 stops the wait: a running script keeps running on the main thread, so avoid unbounded
 loops and check the scene after a timeout.
+
+An engine bridged by `aker-mcp remote` is not C#: its `execute` takes the language that
+`engine_status` reports as `executeLanguage` (JavaScript, Python, Lua), with the
+globals its plug documents, and the probes of `sample_state`,
+`assert_state` and `playtest` are expressions in that language. Property paths and
+values are the plug's own: `inspect` first, as always.
 
 ## After writing or editing a script
 

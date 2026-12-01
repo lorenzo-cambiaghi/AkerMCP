@@ -133,6 +133,8 @@ namespace AkerMcp.Server
             public string ProtocolVersion { get; set; } = "";
             public string? Project { get; set; }
             public string? ProjectPath { get; set; }
+            /// <summary>The language execute takes when it is not C# (an engine bridged by `aker-mcp remote`); null for C#.</summary>
+            public string? Language { get; set; }
 
             /// <summary>Whether a pin names this engine: by engine name, by pid, or by project name.</summary>
             public bool Is(string? pin)
@@ -145,7 +147,8 @@ namespace AkerMcp.Server
             }
 
             public override string ToString()
-                => Project != null ? $"{Engine} {Version} (pid {Pid}, project {Project})" : $"{Engine} {Version} (pid {Pid})";
+                => $"{Engine} {Version} (pid {Pid}" + (Project != null ? $", project {Project}" : "") +
+                   (Language != null ? $", execute: {Language}" : "") + ")";
         }
 
         /// <summary>
@@ -163,6 +166,7 @@ namespace AkerMcp.Server
                 ProtocolVersion = info.ProtocolVersion ?? "",
                 Project = string.IsNullOrWhiteSpace(info.Project) ? null : info.Project,
                 ProjectPath = string.IsNullOrWhiteSpace(info.ProjectPath) ? null : info.ProjectPath,
+                Language = string.IsNullOrWhiteSpace(info.Language) ? null : info.Language,
             });
 
             // Stable order, and NOT the filesystem's: "whoever sorts first alphabetically" is an

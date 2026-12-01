@@ -234,7 +234,10 @@ AkerMCP/
 
 ## Writing an Engine Adapter
 
-To support a new engine (e.g. Godot, Stride, Flax), subclass `EnginePluginBase` and implement the required interfaces:
+An engine scripted in JavaScript, Python or Lua does not write this class: `aker-mcp remote` is one already
+(`Server/Remote/`), and the engine's plug speaks JSON-RPC to it over a local WebSocket. See [remote.md](remote.md).
+
+To support a new engine with a C# editor (e.g. Godot, Stride, Flax), subclass `EnginePluginBase` and implement the required interfaces:
 
 ```csharp
 public class MyEnginePlugin : EnginePluginBase

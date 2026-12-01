@@ -26,6 +26,11 @@ namespace AkerMcp.Shared.Ipc
         /// </summary>
         [JsonPropertyName("project")] public string? Project { get; set; }
         [JsonPropertyName("projectPath")] public string? ProjectPath { get; set; }
+        /// <summary>
+        /// The language execute takes, when it is not C#: "javascript", "python", "lua" for an engine bridged by
+        /// `aker-mcp remote`. Absent for Unity, Godot and Stride, and in lock files written before 1.8.
+        /// </summary>
+        [JsonPropertyName("language")] public string? Language { get; set; }
     }
 
     /// <summary>

@@ -65,7 +65,7 @@ namespace AkerMcp.Server
                     ""type"": ""object"",
                     ""properties"": {
                         ""probes"": { ""type"": ""object"", ""additionalProperties"": { ""type"": ""string"" },
-                            ""description"": ""map of name -> C# expression evaluated in the engine"" }
+                            ""description"": ""map of name -> expression evaluated in the engine"" }
                     },
                     ""required"": [""probes""]
                 }"),
@@ -479,11 +479,24 @@ namespace AkerMcp.Server
             for (int i = 0; i < exprs.Count; i++)
             {
                 var e = exprs[i] == null ? null : CleanProbe(exprs[i]!);
-                if (e == null) results.Add((null, "a probe is a C# expression, given as a string"));
+                if (e == null) results.Add((null, "a probe is an expression in the engine's language, given as a string"));
                 else if (e.Length == 0) results.Add((null, "empty expression"));
                 else { results.Add((null, null)); live.Add(i); }
             }
             if (live.Count == 0) return results;
+
+            // An engine whose execute is not C# (JavaScript, Python, Lua through `aker-mcp remote`) evaluates the probes
+            // itself: wrapped into the C# script below they would not even parse there. Which engine it is, is known
+            // only once connected: read while the pipe was down (a page reload, a server just started) it was nobody,
+            // and the C# went out to the plug as soon as the connection came back.
+            if (!_engine.IsConnected)
+                await _engine.WaitForConnection(20_000, ct).ConfigureAwait(false);
+            if (_engine.ConnectedEngine?.Language != null)
+            {
+                var evaluated = await EvaluateInEngine(live.ConvertAll(i => CleanProbe(exprs[i]!)), ct);
+                for (int k = 0; k < live.Count; k++) results[live[k]] = evaluated[k];
+                return results;
+            }
             if (live.Count == 1)
             {
                 results[live[0]] = await SampleOne(exprs[live[0]]!, ct);
@@ -518,6 +531,38 @@ namespace AkerMcp.Server
                         ? (JsonSerializer.SerializeToElement<object?>(null), null)
                         : (JsonSerializer.SerializeToElement(parts[k]), null);
             return results;
+        }
+
+        /// <summary>
+        /// Probes an engine evaluates in its own language, all in one frame (IExpressionEvaluator): one value or one error
+        /// each, as SampleMany gives them. A failure of the call itself is every probe's error.
+        /// </summary>
+        private async Task<List<(JsonElement? value, string? error)>> EvaluateInEngine(List<string> exprs, CancellationToken ct)
+        {
+            var argsEl = JsonSerializer.SerializeToElement(new { expressions = exprs, timeout_ms = 3000 });
+            var res = await _engine.ForwardToolCall(IpcConstants.Methods.Evaluate, argsEl, ct);
+            string? failure = res.IsError ? (res.Content.Count > 0 ? res.Content[0].Text : null) ?? "evaluate failed" : null;
+            var values = new List<(JsonElement? value, string? error)>();
+            if (failure == null)
+            {
+                try
+                {
+                    var el = JsonSerializer.Deserialize<JsonElement>(res.Content.Count > 0 ? res.Content[0].Text ?? "" : "");
+                    if (el.ValueKind == JsonValueKind.Object && el.TryGetProperty("values", out var list)
+                        && list.ValueKind == JsonValueKind.Array && list.GetArrayLength() == exprs.Count)
+                    {
+                        foreach (var v in list.EnumerateArray())
+                            values.Add(v.ValueKind == JsonValueKind.Object && v.TryGetProperty("error", out var err) && err.ValueKind == JsonValueKind.String
+                                ? (null, err.GetString())
+                                : (v.ValueKind == JsonValueKind.Object && v.TryGetProperty("value", out var value)
+                                    ? value.Clone()
+                                    : JsonSerializer.SerializeToElement<object?>(null), null));
+                    }
+                    else failure = $"the engine answered evaluate without one value per expression ({exprs.Count} asked)";
+                }
+                catch (JsonException ex) { failure = "parse error: " + ex.Message; }
+            }
+            return failure != null ? exprs.ConvertAll(_ => ((JsonElement?)null, (string?)failure)) : values;
         }
 
         // Evaluate one C# expression in the engine via the execute host and return its JSON value.

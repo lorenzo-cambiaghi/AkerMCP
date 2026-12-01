@@ -95,8 +95,9 @@ namespace AkerMcp.Server
                 "a .cs file; get_compile_errors is not needed afterwards.",
 
             ["execute"] =
-                "Run C# on the engine's main thread through Roslyn and return its value; console " +
-                "output is captured too. Globals: selectedObject, Find(name), FindAll<T>(), " +
+                "Run C# on the engine's main thread through Roslyn (a remote engine: its own " +
+                "executeLanguage) and return its value; console " +
+                "output is captured too. C# globals: selectedObject, Find(name), FindAll<T>(), " +
                 "Create(name), Log(msg). Pre-imported: System, System.Collections.Generic, System.Linq " +
                 "and the engine namespaces; other `using` lines go at the top and are hoisted, as are " +
                 "class, struct, interface, enum, record and delegate declarations (a MonoBehaviour " +
@@ -198,12 +199,12 @@ namespace AkerMcp.Server
                 "mouse_move x/y as pixels of the last capture_window screenshot (OS-level path only).",
 
             ["sample_state"] =
-                "Evaluate C# expressions in the running game and return their values, one per probe " +
+                "Evaluate expressions in execute's language in the running game and return their values, one per probe " +
                 "name ({\"birdY\":\"Find(\\\"Bird\\\").transform.position.y\"}); prefer scalars. The " +
                 "honest way to check a mechanic, instead of reading pixels.",
 
             ["assert_state"] =
-                "Check runtime conditions during play: each assertion evaluates a C# expression and " +
+                "Check runtime conditions during play: each assertion evaluates an expression in execute's language and " +
                 "compares it with op (==, !=, <, <=, >, >=, approx within tolerance, default 1e-3, truthy, falsy) to " +
                 "value, with a label. Polls every poll_ms until all pass or timeout_ms elapses (0 = " +
                 "check once), so 'becomes true' conditions work.",

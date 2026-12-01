@@ -68,7 +68,7 @@ namespace AkerMcp.Server
                 ParseSchema(@"{
                     ""type"": ""object"",
                     ""properties"": {
-                        ""code"": { ""type"": ""string"", ""description"": ""C# code to execute"" },
+                        ""code"": { ""type"": ""string"", ""description"": ""Code to execute"" },
                         ""timeout_ms"": { ""type"": ""integer"", ""description"": ""Timeout in ms"" }
                     },
                     ""required"": [""code""]

@@ -29,10 +29,10 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 | `refresh_scripts` | core | Compile pending script changes and return errors and warnings; blocks through Unity's domain reload |
 | `get_compile_errors` | core | The last compilation's result without recompiling |
 | `get_console_logs` | core | Recent console entries, filtered by level or text |
-| `execute` | core | Run any C# on the engine's main thread through Roslyn and return its value; globals `selectedObject`, `Find`, `FindAll<T>`, `Create`, `Log` |
+| `execute` | core | Run any C# on the engine's main thread through Roslyn and return its value; globals `selectedObject`, `Find`, `FindAll<T>`, `Create`, `Log`. An engine bridged by `aker-mcp remote` runs its own language instead ([remote.md](remote.md)) |
 | `take_screenshot` | core | JPEG of the Game view (default) or the Scene view with gizmos. `focus_object` (a scene path) frames that object in the Scene view for this capture, as pressing F does, then puts the view back: a screenshot stays a look. Unity only; Godot and Stride answer that they cannot, and the server does not substitute a picture of the window as it is |
 | `write_script` | standard | Write a source file into the project by a path relative to its root, wherever the server runs |
-| `engine_status` | standard | Which engine answers, which others run (with pid and project), and a pin by engine, pid or project that survives reconnects |
+| `engine_status` | standard | Which engine answers, which others run (with pid and project), the language its `execute` takes (`executeLanguage`), and a pin by engine, pid or project that survives reconnects |
 
 ### Scene and 2D authoring
 
@@ -96,7 +96,7 @@ So: `add_primitive` for the piece every 2D prototype needs and nobody wants rewr
 
 | Tool | Profile | What it does |
 |------|---------|--------------|
-| `sample_state` | full | Evaluate C# expressions in the running game and return their values |
+| `sample_state` | full | Evaluate expressions in the running game and return their values: C#, or the language of an engine bridged by `aker-mcp remote`, which evaluates them itself in one frame |
 | `assert_state` | full | Compare runtime expressions to expected values with `==`, `<`, `approx`, `truthy` and friends, polled until they hold |
 | `playtest` | full | One call: enter play, run a timed list of input, wait, capture, assert and sample steps, check the final criteria, exit play; returns one verdict with frames and evidence |
 

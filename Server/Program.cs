@@ -14,6 +14,10 @@ namespace AkerMcp.Server
             if (SetupCli.TryRun(args, out var cliExitCode))
                 return cliExitCode;
 
+            // The bridge for an engine that is not a C# editor: a long-running command of its own, not the stdio server.
+            if (args.Length > 0 && string.Equals(args[0], "remote", StringComparison.OrdinalIgnoreCase))
+                return await Remote.RemoteCommand.Run(args[1..]);
+
             // Resolve the command line and the tool profile before anything is opened: a bad
             // name or an unknown flag is a configuration error, answered with exit code 2 and
             // nothing to clean up. An unknown flag used to be ignored, and a `--profile` with no

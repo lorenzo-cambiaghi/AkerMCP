@@ -295,6 +295,7 @@ namespace AkerMcp.Client
                     IpcConstants.Methods.SelectObject => await HandleSelectObject(request, ct),
                     IpcConstants.Methods.GetSelection => await HandleGetSelection(ct),
                     IpcConstants.Methods.Execute => await HandleExecute(request, ct),
+                    IpcConstants.Methods.Evaluate => await HandleEvaluate(request, ct),
                     IpcConstants.Methods.GetWindowInfo => HandleGetWindowInfo(),
                     IpcConstants.Methods.NewScene => await HandleNewScene(request, ct),
                     IpcConstants.Methods.OpenScene => await HandleOpenScene(request, ct),
@@ -474,6 +475,16 @@ namespace AkerMcp.Client
 
         private string HandleGetWindowInfo()
         {
+            // An engine in another process names its own window, or none: never this process's, which is not the engine.
+            if (_capabilities is IEngineWindow other)
+                return JsonSerializer.Serialize(new
+                {
+                    pid = other.ProcessId,
+                    windowHandle = 0L,
+                    windowTitle = other.WindowTitle ?? "",
+                    windowTitlePrefix = other.WindowTitle ?? "",
+                }, _jsonOptions);
+
             var process = System.Diagnostics.Process.GetCurrentProcess();
             process.Refresh();
 
@@ -601,6 +612,12 @@ namespace AkerMcp.Client
                 // catalog-backed document node) it missed the real one — an agent could CALL but
                 // not DISCOVER. Depth > 1 stays reflective on purpose: nested expansion is a
                 // power ask the declared surface does not model.
+                // A node in another process has nothing here to reflect on: its declared surface at any depth, asked
+                // once, and a plug that fails to answer is an error the caller sees. Through DeclaredSurface a failed
+                // node.methods dropped the properties too, without a word, and the plug was asked everything twice.
+                if (node is IOpaqueNode)
+                    return CapInspection(WithWireValues(Surface(node, includeMethods, filter)));
+
                 if (depth == 1 && DeclaredSurface(node, includeMethods, filter) is { } declared)
                     return CapInspection(WithWireValues(declared));
 
@@ -647,26 +664,32 @@ namespace AkerMcp.Client
             try
             {
                 var all = node.GetProperties().ToList();
-                if (all.Count == 0) return null;
-                bool Matches(string name) => filter == null ||
-                    System.Text.RegularExpressions.Regex.IsMatch(name, filter,
-                        System.Text.RegularExpressions.RegexOptions.IgnoreCase);
-                var result = new InspectionResult
-                {
-                    TypeName = node.TypeName,
-                    Path = node.Path,
-                    Properties = all.Where(p => Matches(p.Name)).ToList(),
-                    Components = node.GetComponents().ToList(),
-                    ChildNames = ScenePaths.Segments(node.Children, c => c.Name),
-                };
-                if (includeMethods)
-                    result.Methods = node.GetMethods().Where(m => Matches(m.Name)).ToList();
-                return result;
+                return all.Count == 0 ? null : Surface(node, includeMethods, filter, all);
             }
             catch
             {
                 return null; // a node that cannot answer must not fail inspect — fall back
             }
+        }
+
+        /// <summary>What the node declares: its properties (read here unless given), components, children and, if asked, methods.</summary>
+        private static InspectionResult Surface(ISceneNode node, bool includeMethods, string? filter,
+            List<PropertyDescriptor>? properties = null)
+        {
+            bool Matches(string name) => filter == null ||
+                System.Text.RegularExpressions.Regex.IsMatch(name, filter,
+                    System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+            var result = new InspectionResult
+            {
+                TypeName = node.TypeName,
+                Path = node.Path,
+                Properties = (properties ?? node.GetProperties().ToList()).Where(p => Matches(p.Name)).ToList(),
+                Components = node.GetComponents().ToList(),
+                ChildNames = ScenePaths.Segments(node.Children, c => c.Name),
+            };
+            if (includeMethods)
+                result.Methods = node.GetMethods().Where(m => Matches(m.Name)).ToList();
+            return result;
         }
 
         // Inspection of large objects/types can produce tens of thousands of tokens.
@@ -853,6 +876,7 @@ namespace AkerMcp.Client
         {
             if (value.ValueKind == JsonValueKind.Null || value.ValueKind == JsonValueKind.Undefined)
                 return null;
+            if (node is IOpaqueNode) return value.Clone();
             var targetType = _pathResolver.GetTargetType(node.UnderlyingObject.GetType(), propertyPath);
             if (targetType != null)
                 return _serializer.JsonElementToObject(value, targetType);
@@ -1377,6 +1401,34 @@ namespace AkerMcp.Client
                 output = string.IsNullOrEmpty(result.Output) ? null : result.Output,
                 error = string.IsNullOrEmpty(result.Error) ? null : result.Error,
                 elapsedMs = Math.Round(result.ElapsedMs, 1)
+            }, _compactJsonOptions);
+        }
+
+        /// <summary>
+        /// The probes of sample_state, assert_state and playtest on an engine whose execute is not C#: {"values":[{"value":
+        /// ...} or {"error":"..."}, one per expression]}. Held back by the same switch as execute, since an expression
+        /// can do what a script does.
+        /// </summary>
+        private async Task<string> HandleEvaluate(IpcRequest request, CancellationToken ct)
+        {
+            if (!_config.EnableExecuteTool)
+                throw new RequestFailure("Code execution is disabled by the editor plugin configuration.", "FORBIDDEN");
+            if (!(_codeExecutor is IExpressionEvaluator evaluator))
+                throw new RequestFailure("This engine evaluates no expressions of its own: its probes are C#, run through execute.",
+                    IpcConstants.ErrorCodes.NotSupported);
+
+            var args = ParseArgs(request);
+            var expressions = args.TryGetProperty("expressions", out var e) && e.ValueKind == JsonValueKind.Array
+                ? e.EnumerateArray().Select(x => x.ValueKind == JsonValueKind.String ? x.GetString() ?? "" : "").ToList()
+                : new List<string>();
+            var timeoutMs = args.TryGetProperty("timeout_ms", out var t) && t.TryGetInt32(out var ti) ? ti : 3000;
+
+            var values = await evaluator.Evaluate(expressions, timeoutMs, ct);
+            return JsonSerializer.Serialize(new
+            {
+                values = values.Select(v => v.Error != null
+                    ? (object)new { error = v.Error }
+                    : new { value = v.Value ?? JsonSerializer.SerializeToElement<object?>(null) }),
             }, _compactJsonOptions);
         }
 

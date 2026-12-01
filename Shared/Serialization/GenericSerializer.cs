@@ -632,6 +632,10 @@ namespace AkerMcp.Shared.Serialization
             if (value == null)
                 return JsonSerializer.SerializeToElement<object?>(null);
 
+            // JSON already (a remote engine's value): as it is. As a struct it went through the field walk below.
+            if (value is JsonElement element)
+                return element.Clone();
+
             var type = value.GetType();
 
             // An enum is a value type too, and the struct branch below wrote its one public field: {"value__":1}.

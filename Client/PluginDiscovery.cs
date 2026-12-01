@@ -17,6 +17,12 @@ namespace AkerMcp.Client
         /// two editors of the same engine apart and be pinned to one of them. Null when the engine cannot say.
         /// </param>
         public PluginDiscovery(string engineName, string engineVersion, string? projectPath = null)
+            : this(engineName, engineVersion, projectPath, null)
+        {
+        }
+
+        /// <param name="language">The language execute takes when it is not C# ("javascript", "python"); null for C#.</param>
+        public PluginDiscovery(string engineName, string engineVersion, string? projectPath, string? language)
         {
             using var current = Process.GetCurrentProcess();
             var pid = current.Id;
@@ -41,6 +47,7 @@ namespace AkerMcp.Client
                 StartTime = current.StartTime.ToUniversalTime().ToString("o"),
                 Project = ProjectName(projectPath),
                 ProjectPath = string.IsNullOrWhiteSpace(projectPath) ? null : projectPath,
+                Language = string.IsNullOrWhiteSpace(language) ? null : language,
             });
         }
 

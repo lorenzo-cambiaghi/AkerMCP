@@ -10,7 +10,7 @@ namespace AkerMcp.Shared.Ipc
         // breaks one. The server compares only the major (EngineConnection.DescribeVersionSkew):
         // a plugin one minor behind speaks a subset, which is what "optional capability" has
         // meant here all along.
-        public const string ProtocolVersion = "1.7.0";
+        public const string ProtocolVersion = "1.8.0";
         // 1.2.0: added windowTitlePrefix to GetWindowInfo payload (Mac fallback support)
         // 1.3.0: added platform/build methods (list_platforms, get/set_platform_settings,
         //        switch_build_target, build_player) backed by the optional IBuildManager
@@ -28,6 +28,10 @@ namespace AkerMcp.Shared.Ipc
         //        say "no image" before — and the server declines instead of taking the picture
         //        itself from the OS. Additive: an engine without it answers NOT_SUPPORTED and
         //        is never asked again for that connection.
+        // 1.8.0: added evaluate, backed by the optional IExpressionEvaluator, and the lock file's
+        //        "language": an engine whose execute is not C# (one bridged by `aker-mcp remote`)
+        //        evaluates the probes of sample_state/assert_state/playtest in its own language.
+        //        Additive: the server sends it only to an engine that announced a language.
 
         public static class Methods
         {
@@ -98,6 +102,13 @@ namespace AkerMcp.Shared.Ipc
             /// request the plugin can stop (build_player through IAsyncBuildManager) is stopped. Others run on.
             /// </summary>
             public const string CancelRequest = "cancel_request";
+
+            /// <summary>
+            /// Expressions evaluated in the engine's own language, all in the same frame: the probes of sample_state,
+            /// assert_state and playtest on an engine whose execute is not C# (optional IExpressionEvaluator). On a C#
+            /// engine the server writes the probes into one execute script instead, and never sends this.
+            /// </summary>
+            public const string Evaluate = "evaluate";
         }
 
         public static class ErrorCodes

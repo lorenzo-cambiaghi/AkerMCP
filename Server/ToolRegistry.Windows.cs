@@ -153,6 +153,8 @@ namespace AkerMcp.Server
                     projectPath = now.ProjectPath,
                     protocolVersion = now.ProtocolVersion,
                     pipe = now.Pipe,
+                    // What execute, sample_state and assert_state take there: C# unless the engine says otherwise.
+                    executeLanguage = now.Language ?? "csharp",
                 },
                 pinned,
                 switchedFrom,
@@ -163,6 +165,7 @@ namespace AkerMcp.Server
                     pid = x.Pid,
                     project = x.Project,
                     protocolVersion = x.ProtocolVersion,
+                    executeLanguage = x.Language,
                 }),
                 note = now == null
                     ? (pinned != null

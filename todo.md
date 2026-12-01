@@ -173,6 +173,33 @@ Not built:
 
 - **Godot and Stride have no Connect button.** They use `AkerMcp.Server setup`; a Godot dock or a
   Game Studio menu would reuse `Shared/Setup` as the Unity window does.
+
+## `aker-mcp remote`: tested with a plug written for the test, no real one yet
+
+The bridge (`Server/Remote/`, protocol in `docs/remote.md`) runs end to end in the loopback suite: a plug written
+in C# over `ClientWebSocket`, speaking JSON-RPC as a JavaScript one would, is found by the server through its lock
+file and driven by `inspect`, `get_property`, `set_property`, `call_method`, `execute`, `query`, `take_screenshot`,
+`sample_state`, `playtest` and `create_sprite`. The doors were tried the same way: no token and a wrong one (401), a
+web page's origin (403), a second plug (409), an `execute` announced without its language. Every check was seen
+failing with its mechanism sabotaged: the JSON passed through as JSON, the probes sent to `evaluate` instead of
+wrapped in C#, the language in the lock file, the hello's check, the engine window that is not the bridge's.
+
+- [ ] **A real plug.** three.js is AKER-18, Blender AKER-19. The first one will say whether `inspect`'s separate
+      calls for children, properties, methods and components need to become one `node.describe`.
+- [ ] **macOS and Linux.** The handshake is done by hand on a `TcpListener` (`HttpListener` needs a URL
+      reservation on Windows); nothing there has run off Windows.
+- [ ] **OS-level input and capture into the plug's window.** Without `input` or `capture`, the server works in the
+      window the hello names. Tested only up to `get_window_info` naming that window and not the bridge's console:
+      a loopback check must not type into the desktop.
+
+Not bridged: scene files, `refresh_scripts` and compile errors, builds, asset search, `focus_object`. They answer
+that the engine lacks them, as on an editor that does.
+
+Decided, not pending: the handshake and the tool descriptions name the remote case in fixed words ("an engine bridged
+by `aker-mcp remote` runs its own language: `executeLanguage` in `engine_status`") instead of changing with the
+engine. They go out in `initialize` and `tools/list`, before any engine has connected, and the server announces no
+`list_changed`; the language is in `engine_status`, and the probes route by it on their own.
+
 ## After the November 2026 review: not built, and why
 
 - **Godot engine log capture (4.5+).** A `Godot.Logger` subclass registered with `OS.AddLogger`,

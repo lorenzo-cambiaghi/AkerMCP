@@ -72,6 +72,12 @@ namespace AkerMcp.Client
         /// </summary>
         protected virtual IAgentConsent? CreateAgentConsent() => null;
 
+        /// <summary>
+        /// The language execute takes, when it is not C#: written in the lock file, so that the server sends the probes
+        /// of sample_state, assert_state and playtest to <see cref="IExpressionEvaluator"/> instead of wrapping them in C#.
+        /// </summary>
+        protected virtual string? ExecuteLanguage => null;
+
         protected abstract void Log(string message);
         protected abstract void LogError(string message);
 
@@ -106,7 +112,7 @@ namespace AkerMcp.Client
                 ActivityLog);
 
             _discovery = new PluginDiscovery(capabilities.EngineName, capabilities.EngineVersion,
-                ProjectPathOf(editorContext));
+                ProjectPathOf(editorContext), ExecuteLanguage);
             Config.PipeName = _discovery.PipeName;
 
             _cts = new CancellationTokenSource();

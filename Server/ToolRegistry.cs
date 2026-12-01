@@ -433,7 +433,15 @@ namespace AkerMcp.Server
                     return (null, "Window info missing 'pid'.");
                 var pid = pidElement.GetInt32();
                 if (pid <= 0)
-                    return (null, "Engine reports invalid PID.");
+                {
+                    // An engine in another process that knows its window by title only (a page does not know its
+                    // browser's pid): that window, by the title the engine gave. Without one, nothing is guessed.
+                    var named = windowInfo.TryGetProperty("windowTitle", out var wt) ? wt.GetString() : null;
+                    if (!string.IsNullOrWhiteSpace(named))
+                        return CaptureWindowJpeg(named!);
+                    return (null, "Cannot capture: the engine reports no window of its own (a remote engine whose plug " +
+                                  "does not capture). capture_window takes a window by its title.");
+                }
 
                 var titlePrefix = windowInfo.TryGetProperty("windowTitlePrefix", out var p)
                     ? (p.GetString() ?? "")
