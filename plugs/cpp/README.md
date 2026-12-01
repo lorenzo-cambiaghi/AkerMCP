@@ -52,7 +52,11 @@ coins, input, play and pause, and a framebuffer for screenshots.
 | `language`, `execute`, `evaluate` | For an engine with a scripting language (`"lua"`, `"python"`): `execute`, and probes in that language. |
 | `plug.log(level, message)` | `get_console_logs`. From any thread. |
 
-Throw `akermcp::Error` with a sentence when something cannot be done: the AI reads it. Numbers cross as JSON in the
+Throw `akermcp::Error` with a sentence when something cannot be done: the AI reads it.
+
+On Windows the header includes `<winsock2.h>` with `WIN32_LEAN_AND_MEAN`. A file that included `<windows.h>` without it
+before this header gets the old `<winsock.h>` and conflicts: include `akermcp_plug.hpp` first, or define
+`WIN32_LEAN_AND_MEAN` project-wide. `min`/`max` macros from a `<windows.h>` without `NOMINMAX` do not break it. Numbers cross as JSON in the
 "C" locale whatever `setlocale` the engine made.
 
 ### Probes without a scripting language

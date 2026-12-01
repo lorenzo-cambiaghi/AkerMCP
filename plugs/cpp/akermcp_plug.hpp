@@ -13,9 +13,11 @@
 #include <array>
 #include <atomic>
 #include <cctype>
+#include <clocale>
 #include <chrono>
 #include <cmath>
 #include <condition_variable>
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +55,7 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <sys/select.h>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #endif
@@ -236,7 +238,18 @@ private:
         std::istringstream in(text);
         in.imbue(std::locale::classic());
         in >> value;
-        return !in.fail() && in.peek() == std::char_traits<char>::eof();
+        if (!in.fail() && in.peek() == std::char_traits<char>::eof()) return true;
+        // Out of the double's range ("1e-400"): the stream gives up where strtod gives the nearest value, 0 for an
+        // underflow. strtod reads the C locale's decimal point, so that is the one it is handed.
+        std::string local = text;
+        const char* point = std::localeconv()->decimal_point;
+        size_t dot = local.find('.');
+        if (dot != std::string::npos && point && *point && *point != '.') local.replace(dot, 1, point);
+        char* end = nullptr;
+        double v = std::strtod(local.c_str(), &end);
+        if (!end || *end != '\0' || !std::isfinite(v)) return false; // an overflow has no JSON to come back as
+        value = v;
+        return true;
     }
 
     /// The shortest text that reads back as the same double: 0.1 is "0.1", not "0.10000000000000001".
@@ -732,11 +745,16 @@ public:
         netStartup();
         if (url.rfind("ws://", 0) != 0) { why = "the bridge url must start with ws://"; return false; }
         std::string rest = url.substr(5);
-        size_t slash = rest.find('/');
+        size_t slash = rest.find_first_of("/?"); // ws://127.0.0.1:8080?token=x has no "/" before its query
         std::string hostPort = slash == std::string::npos ? rest : rest.substr(0, slash);
         std::string target = slash == std::string::npos ? "/" : rest.substr(slash);
+        if (target[0] == '?') target = "/" + target;
+        // The port's colon is after an IPv6 host's brackets: in ws://[::1]/ the colons are the address's.
         size_t colon = hostPort.rfind(':');
-        if (colon == std::string::npos) { why = "the bridge url needs a port"; return false; }
+        if (colon == std::string::npos || (hostPort.find(']') != std::string::npos && colon < hostPort.find(']'))) {
+            why = "the bridge url needs a port";
+            return false;
+        }
         std::string host = hostPort.substr(0, colon), port = hostPort.substr(colon + 1);
         if (!host.empty() && host.front() == '[') host = host.substr(1, host.size() - 2);
 
@@ -755,6 +773,7 @@ public:
         }
         freeaddrinfo(found);
         if (s == NoSocket) { why = "nothing listens on " + hostPort + " (is aker-mcp remote running?)"; return false; }
+        if (stop && stop->load()) { closeSocket(s); why = "stopped"; return false; }
         int one = 1;
         setsockopt(s, IPPROTO_TCP, TCP_NODELAY, reinterpret_cast<const char*>(&one), sizeof one);
 #ifdef SO_NOSIGPIPE
@@ -768,6 +787,8 @@ public:
         timeval sendTimeout{10, 0};
         setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char*>(&sendTimeout), sizeof sendTimeout);
 #endif
+        // The handshake's answer has ten seconds to come; the messages after it may take as long as they like.
+        setReceiveTimeout(s, 10000);
 
         uint8_t nonce[16];
         std::random_device rd;
@@ -779,7 +800,11 @@ public:
         {
             std::lock_guard<std::mutex> lock(sendLock_);
             socket_ = s;
+            live_ = s;
         }
+        // A plug being destroyed may have raised the flag, and found nothing to interrupt, just before this socket was
+        // set: it would otherwise wait out the handshake.
+        if (stop && stop->load()) { close(); why = "stopped"; return false; }
         if (!sendAll(request.data(), request.size())) { why = "the bridge closed the connection"; close(); return false; }
 
         std::string response;
@@ -788,20 +813,26 @@ public:
             if (!recvAll(&c, 1)) break;
             response += c;
         }
+        const bool complete = response.find("\r\n\r\n") != std::string::npos;
         if (response.rfind("HTTP/1.1 101", 0) != 0) {
-            size_t end = response.find("\r\n\r\n");
-            std::string body = end == std::string::npos ? "" : response.substr(end + 4);
             std::string status = response.substr(0, response.find("\r\n"));
-            // The bridge says why in the body of a refusal (the status line is enough when it does not).
-            char more[512];
-            int n = ::recv(socket_, more, sizeof more, 0);
-            if (n > 0) body.append(more, static_cast<size_t>(n));
-            why = "refused: " + status + (body.empty() ? "" : " (" + trim(body) + ")");
+            std::string body = complete ? response.substr(response.find("\r\n\r\n") + 4) : "";
+            // The bridge says why in the body of a refusal; a server that keeps the connection open gets a second.
+            if (complete) {
+                setReceiveTimeout(socket_, 1000);
+                char more[512];
+                int n = ::recv(socket_, more, sizeof more, 0);
+                if (n > 0) body.append(more, static_cast<size_t>(n));
+            }
+            why = "refused: " + (status.empty() ? std::string("no answer") : status) + (body.empty() ? "" : " (" + trim(body) + ")");
             close();
             return false;
         }
+        // A 101 cut short (closed, or past 16 KB before its blank line): what follows would be read as frames.
+        if (!complete) { why = "the bridge's handshake was cut short"; close(); return false; }
         auto expected = base64(sha1(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11").data(), 20);
         if (!headerHas(response, "sec-websocket-accept", expected)) { why = "the bridge's handshake did not check out"; close(); return false; }
+        setReceiveTimeout(socket_, 0);
         return true;
     }
 
@@ -821,7 +852,8 @@ public:
             else if (len == 127) { uint8_t b[8]; if (!recvAll(b, 8)) return false; len = 0; for (uint8_t x : b) len = (len << 8) | x; }
             uint8_t mask[4] = {0, 0, 0, 0};
             if (masked && !recvAll(mask, 4)) return false;
-            if (len > maxBytes || message.size() + len > maxBytes) return false;
+            // A control frame is 125 bytes at most (RFC 6455); only data counts toward the message's limit.
+            if (opcode >= 0x8 ? len > 125 : (len > maxBytes || message.size() + len > maxBytes)) return false;
             std::string payload(static_cast<size_t>(len), '\0');
             if (len && !recvAll(&payload[0], static_cast<size_t>(len))) return false;
             if (masked) for (size_t i = 0; i < payload.size(); i++) payload[i] ^= static_cast<char>(mask[i % 4]);
@@ -840,6 +872,7 @@ public:
 
     void close() {
         std::lock_guard<std::mutex> lock(sendLock_);
+        live_ = NoSocket;
         if (socket_ != NoSocket) {
 #ifdef _WIN32
             ::shutdown(socket_, SD_BOTH);
@@ -851,24 +884,36 @@ public:
         }
     }
 
-    /// Unblocks a receive() on another thread without freeing the socket under it.
+    /// Unblocks a receive() on another thread without freeing the socket under it. Without the send lock: a send
+    /// stuck on a bridge that stopped reading holds it, and a destructor would have waited out the send's timeout.
     void interrupt() {
-        std::lock_guard<std::mutex> lock(sendLock_);
-        if (socket_ != NoSocket) {
+        Socket s = live_.load();
+        if (s != NoSocket) {
 #ifdef _WIN32
-            ::shutdown(socket_, SD_BOTH);
+            ::shutdown(s, SD_BOTH);
 #else
-            ::shutdown(socket_, SHUT_RDWR);
+            ::shutdown(s, SHUT_RDWR);
 #endif
         }
     }
 
 private:
     Socket socket_ = NoSocket;
+    std::atomic<Socket> live_{NoSocket}; // socket_, for interrupt() to read without the lock
     std::mutex sendLock_;
 
+    static void setReceiveTimeout(Socket s, int ms) {
+#ifdef _WIN32
+        DWORD t = static_cast<DWORD>(ms);
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&t), sizeof t);
+#else
+        timeval t{ms / 1000, (ms % 1000) * 1000};
+        setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&t), sizeof t);
+#endif
+    }
+
     static std::string trim(std::string s) {
-        while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ')) s.pop_back();
+        while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
         return s;
     }
 
@@ -882,7 +927,7 @@ private:
             std::string key = response.substr(pos, colon - pos);
             std::transform(key.begin(), key.end(), key.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
             std::string v = response.substr(colon + 1, end - colon - 1);
-            while (!v.empty() && v.front() == ' ') v.erase(v.begin());
+            while (!v.empty() && (v.front() == ' ' || v.front() == '\t')) v.erase(v.begin());
             if (key == name && trim(v) == value) return true;
         }
         return false;
@@ -902,7 +947,17 @@ private:
         frame.insert(frame.end(), data, data + len);
         for (size_t i = 0; i < len; i++) frame[at + i] ^= mask[i % 4];
         std::lock_guard<std::mutex> lock(sendLock_);
-        return sendAll(frame.data(), frame.size());
+        if (sendAll(frame.data(), frame.size())) return true;
+        // Half a frame may have gone: anything sent after it would be read as the rest of it. The connection ends
+        // here (the reader sees it, and the plug connects again).
+        if (socket_ != NoSocket) {
+#ifdef _WIN32
+            ::shutdown(socket_, SD_BOTH);
+#else
+            ::shutdown(socket_, SHUT_RDWR);
+#endif
+        }
+        return false;
     }
 
     /// Connects without blocking, checking the stop flag every 100 ms; gives up after 5 s.
@@ -911,19 +966,29 @@ private:
         bool ok = ::connect(s, address, length) == 0;
         if (!ok && connectPending()) {
             for (int waited = 0; waited < 5000 && !(stop && stop->load()); waited += 100) {
+#ifdef _WIN32
+                // Winsock's fd_set is a list of sockets, not a bitmap: no limit on the handle's value.
                 fd_set writable, failed;
                 FD_ZERO(&writable);
                 FD_ZERO(&failed);
                 FD_SET(s, &writable);
                 FD_SET(s, &failed);
                 timeval tick{0, 100000};
-                int ready = ::select(static_cast<int>(s) + 1, nullptr, &writable, &failed, &tick);
+                int ready = ::select(0, nullptr, &writable, &failed, &tick);
+                bool done = ready > 0 && FD_ISSET(s, &writable) && !FD_ISSET(s, &failed);
+#else
+                // poll, not select: an engine with a thousand files open gets a descriptor past FD_SETSIZE, and FD_SET
+                // on it writes outside the fd_set.
+                pollfd waiting{s, POLLOUT, 0};
+                int ready = ::poll(&waiting, 1, 100);
+                bool done = ready > 0 && (waiting.revents & POLLOUT) && !(waiting.revents & (POLLERR | POLLHUP));
+#endif
                 if (ready < 0 && !interrupted()) break;
                 if (ready <= 0) continue;
                 int error = 0;
                 socklen_t size = sizeof error;
                 getsockopt(s, SOL_SOCKET, SO_ERROR, reinterpret_cast<char*>(&error), &size);
-                ok = error == 0 && FD_ISSET(s, &writable) && !FD_ISSET(s, &failed);
+                ok = error == 0 && done;
                 break;
             }
         }
@@ -1008,13 +1073,15 @@ struct PlugOptions {
     std::string engine;  // a plain name: letters, digits, spaces and . _ + - ("MyEngine")
     std::string version;
     std::string project; // the project folder, if there is one
-    std::string assets;  // a folder inside project for the files of create_sprite/create_sound ("assets/aker")
     std::string window;  // a substring of the engine window's title, for OS-level fallbacks
 };
 
 class Plug {
 public:
     Plug(Engine& engine, PlugOptions options) : engine_(engine), options_(std::move(options)) {
+        // Winsock started here, before the plug's own thread: a plug with static lifetime then outlives it, and
+        // WSACleanup does not run before ~Plug.
+        detail::netStartup();
         if (options_.engine.empty()) options_.engine = "C++ engine";
         if (options_.version.empty()) options_.version = "0";
         // The engine is asked what it has now, on the thread that created the plug: its main thread.
@@ -1144,7 +1211,6 @@ private:
         p["language"] = language_.empty() ? std::string("path") : language_;
         p["capabilities"] = caps;
         if (!options_.project.empty()) p["project"] = options_.project;
-        if (!options_.assets.empty()) p["assets"] = options_.assets;
         if (!options_.window.empty()) p["window"] = options_.window;
         p["pid"] = detail::processId();
         return p;
@@ -1194,8 +1260,8 @@ private:
                                 break;
                             }
                             helloDone_ = true;
-                            for (auto& l : pendingLogs_) socket_.sendText(l);
-                            pendingLogs_.clear();
+                            while (!pendingLogs_.empty() && socket_.sendText(pendingLogs_.front())) pendingLogs_.pop_front();
+                            pendingLogs_.clear(); // a send failed: the connection is ending, and so are these
                         }
                         continue;
                     }
@@ -1204,6 +1270,18 @@ private:
                     pending.deadline = std::chrono::steady_clock::now() + timeoutOf(m["method"].asString(), m["params"]);
                     pending.request = std::move(parsed);
                     std::lock_guard<std::mutex> lock(queueLock_);
+                    if (queue_.size() >= 1000) {
+                        // An engine that has stopped calling update(): refused at once rather than piled up for ever.
+                        Json refusal = Json::object();
+                        refusal["jsonrpc"] = "2.0";
+                        refusal["id"] = m["id"];
+                        Json error = Json::object();
+                        error["code"] = -32000;
+                        error["message"] = "the engine is not answering: a thousand requests are waiting for its update()";
+                        refusal["error"] = error;
+                        socket_.sendText(refusal.dump());
+                        continue;
+                    }
                     pending.connection = connection_;
                     queue_.push_back(std::move(pending));
                 } catch (const std::exception&) {
@@ -1212,15 +1290,12 @@ private:
             }
             if (refused) stopping_ = true;
             {
+                // Requests of a connection that ended have nobody to answer to: gone with it, under the same lock.
                 std::lock_guard<std::mutex> lock(queueLock_);
                 helloDone_ = false;
-            }
-            socket_.close();
-            {
-                // Requests of a connection that ended have nobody to answer to.
-                std::lock_guard<std::mutex> lock(queueLock_);
                 queue_.clear();
             }
+            socket_.close();
             if (!stopping_) wait(retry);
         }
     }
@@ -1428,6 +1503,9 @@ private:
         if (method == "capture") {
             if (!hasCapture_) throw Error("this engine has no capture");
             auto image = engine_.capture(p["view"].isString() ? p["view"].asString() : "game");
+            if (image.width <= 0 || image.height <= 0 || image.rgba.size() < size_t(image.width) * size_t(image.height) * 4)
+                throw Error("capture: the engine gave an image of " + std::to_string(image.width) + "x" + std::to_string(image.height) +
+                            " with " + std::to_string(image.rgba.size()) + " bytes, not width x height x 4");
             // Uncompressed, a 5K frame is past the bridge's 64 MB a message once in base64: halved until it fits in
             // 2048x2048, which the server shrinks further for the AI anyway.
             while (image.width > 2048 || image.height > 2048) image = detail::halve(image);

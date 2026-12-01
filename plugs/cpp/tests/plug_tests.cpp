@@ -35,7 +35,7 @@ static bool readAll(Socket s, void* data, size_t n) {
     return true;
 }
 
-static void writeAll(Socket s, const std::string& bytes) { ::send(s, bytes.data(), static_cast<int>(bytes.size()), 0); }
+static void writeAll(Socket s, const std::string& bytes) { ::send(s, bytes.data(), static_cast<int>(bytes.size()), akermcp::detail::SendFlags); }
 
 static std::string frame(int opcodeAndFin, const std::string& payload) {
     std::string f;
@@ -81,6 +81,9 @@ int main() {
 
     std::string shortest = Json(0.1).dump() + " " + Json(-0.0).dump() + " " + Json(1e21).dump() + " " + Json(0.30000000000000004).dump();
     check("JSON: numbers as the shortest text that reads back the same", shortest == "0.1 0 1e+21 0.30000000000000004", shortest);
+
+    check("JSON: a number below the double's range reads as 0, one above it is refused",
+          dumpOrError("[1e-400]") == "[0]" && dumpOrError("1e400").rfind("error:", 0) == 0, dumpOrError("[1e-400]") + " | " + dumpOrError("1e400"));
 
     bool wrongType = false;
     try { Json(3).asString(); } catch (const akermcp::Error& e) { wrongType = std::string(e.what()).find("expected a string") != std::string::npos; }
@@ -185,11 +188,18 @@ int main() {
         while (request.find("\r\n\r\n") == std::string::npos && readAll(c, &ch, 1)) request += ch;
         writeAll(c, "HTTP/1.1 401 Unauthorized\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\nwrong token\r\n");
         akermcp::detail::closeSocket(c);
+        // Third connection: a 101 whose headers never end, the connection closed in their middle.
+        c = ::accept(server, nullptr, nullptr);
+        request.clear();
+        while (request.find("\r\n\r\n") == std::string::npos && readAll(c, &ch, 1)) request += ch;
+        writeAll(c, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n");
+        akermcp::detail::closeSocket(c);
     });
 
     akermcp::detail::WebSocket ws;
     std::string why, first;
-    bool opened = ws.connect("ws://127.0.0.1:" + std::to_string(port) + "/?token=x", why);
+    // No "/" before the query: the port is still the port.
+    bool opened = ws.connect("ws://127.0.0.1:" + std::to_string(port) + "?token=x", why);
     bool gotFirst = opened && ws.receive(first);
     bool sent = gotFirst && ws.sendText("world");
     std::string none;
@@ -202,9 +212,15 @@ int main() {
     akermcp::detail::WebSocket refusedWs;
     std::string refusal;
     bool refusedOpen = refusedWs.connect("ws://127.0.0.1:" + std::to_string(port) + "/?token=wrong", refusal);
-    serverThread.join();
     check("WebSocket: a refusal comes back with its status and the bridge's reason", !refusedOpen && refusal.find("401") != std::string::npos
           && refusal.find("wrong token") != std::string::npos, refusal);
+    akermcp::detail::WebSocket cutWs;
+    std::string cut;
+    bool cutOpen = cutWs.connect("ws://127.0.0.1:" + std::to_string(port) + "/", cut);
+    serverThread.join();
+    // "cut short" where the bytes arrive; on a machine whose web filter (an antivirus's, a VPN's) holds back an HTTP
+    // answer that never ends, no byte arrives and it is "no answer". Either way, no connection.
+    check("WebSocket: a 101 whose headers are cut short is not a connection", !cutOpen, cut);
     akermcp::detail::closeSocket(server);
 
     // Nothing listens on the port any more. A plug being destroyed raises its stop flag: the connect ends at once,

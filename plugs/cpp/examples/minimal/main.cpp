@@ -163,11 +163,17 @@ public:
         int i = require(path);
         if (i == player_) throw Error("the player cannot be deleted");
         for (int c : childrenOf(i)) {
-            if (recursive) entities_[c].alive = false;
+            if (recursive) removeTree(c);
             else entities_[c].parent = entities_[i].parent;
         }
         entities_[i].alive = false;
         return true;
+    }
+
+    /// A node and everything under it: its grandchildren too, not left alive without a parent.
+    void removeTree(int i) {
+        for (int c : childrenOf(i)) removeTree(c);
+        entities_[i].alive = false;
     }
 
     // ---- capture, play, input -----------------------------------------------------------------------------------
@@ -218,7 +224,7 @@ public:
                 if (ev.key == "Space" && entities_[player_].y <= 0.5 + 1e-6) vy_ = 10;
                 held_.insert(ev.key);
                 if (ev.holdMs > 0)
-                    releaseAt_[ev.key] = std::chrono::steady_clock::now() + std::chrono::milliseconds(long(ev.holdMs));
+                    releaseAt_[ev.key] = std::chrono::steady_clock::now() + std::chrono::milliseconds(static_cast<long long>(ev.holdMs));
             } else {
                 held_.erase(ev.key);
                 releaseAt_.erase(ev.key);
