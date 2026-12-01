@@ -213,8 +213,10 @@ Seen failing with their piece sabotaged: sibling paths, asynchronous probes, the
 close on `pagehide`, the job, the assets folder's check, the cancel within a frame, the step's timer (put back to the
 five seconds that cut long steps short), the clock, the scripts' console collectors, the button masks. The close on
 `pagehide` matters: a page frozen in the back/forward cache kept its socket open and answered nothing, and a
-`close(1001)`, which a script may not send, had kept it from working in some runs. Not sabotaged: the capture's wait
-for a frame that drew, the browser's key table and modifiers, THREE found among the page's modules, the dialogs.
+`close(1001)`, which a script may not send, had kept it from working in some runs. Written after the review and only
+compiled, never seen failing on purpose: the capture's wait for a frame that drew, the browser's key table and
+modifiers, THREE found among the page's modules, the dialogs answered, the page's CSP bypassed for execute, the
+project taken from `--project` and not from the page's hello, Windows' device names (`CON.png`) kept from being files.
 
 - [ ] **Edge, a visible window, macOS and Linux.** Only Chrome headless on Windows has run; so the scale factor forced
       to 1 (screenshot pixels = CSS pixels on a scaled display) and the modifiers of trusted keys are unseen.
