@@ -80,6 +80,7 @@ namespace AkerMcp.Unity
         /// </summary>
         public ISceneNode CreateNode(string type, string? name, string? parentPath)
         {
+            UnityUndoGroup.BeginChange($"MCP: Create {type}");
             Transform? parent = null;
             if (!string.IsNullOrEmpty(parentPath))
             {
@@ -134,6 +135,7 @@ namespace AkerMcp.Unity
         {
             var go = FindByPath(path);
             if (go == null) return false;
+            UnityUndoGroup.BeginChange($"MCP: Delete {go.name}");
 
             if (!recursive)
             {

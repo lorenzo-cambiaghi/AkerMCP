@@ -38,6 +38,7 @@ namespace AkerMcp.Unity
                 }
                 if (host == null)
                 {
+                    UnityUndoGroup.BeginChange("MCP: Create Audio Source");
                     host = new GameObject(safeName);
                     if (req.PosX.HasValue || req.PosY.HasValue || req.PosZ.HasValue)
                         host.transform.position = new Vector3(req.PosX ?? 0f, req.PosY ?? 0f, req.PosZ ?? 0f);

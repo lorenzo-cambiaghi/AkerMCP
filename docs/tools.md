@@ -12,7 +12,7 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 |------|---------|--------------|
 | `inspect` | core | Components, properties, methods and children of a scene object or of a type; `depth`, `include_methods`, `filter` |
 | `get_property` | core | Read one property by dot path (`position`, `Rigidbody.mass`, `MeshRenderer.material.color.r`) |
-| `set_property` | core | Set one property by dot path; structs as JSON objects. Undoable on Stride; on Unity and Godot not yet |
+| `set_property` | core | Set one property by dot path; structs as JSON objects. Undoable on Unity and Stride; on Godot not yet |
 | `call_method` | core | Invoke a method on a scene object or a static member of a type; string arguments, converted |
 | `query` | core | Find objects by type, name glob or regex, tag or property values |
 | `create` | core | Add an object with a type, name, optional parent and initial properties, with undo |
@@ -314,6 +314,10 @@ MeshRenderer.material.color   → Color
 ```
 
 When a property name is ambiguous (e.g. `enabled` exists on multiple components), prefix it with the component type: `Rigidbody.enabled`, `MeshRenderer.enabled`.
+
+**Undo on Unity.** A `set_property` is recorded the way the Inspector records an edit: in Undo, with the changed object marked, and as an override on a prefab instance. When the path reaches an asset, such as a material or a ScriptableObject, the asset is the object marked, and `save_scene` writes it. Each call that changes the scene is one Ctrl+Z step: `create`, `delete`, `set_property`, `select`, a placed sprite or sound, and an `execute` script that records undo itself. Unity starts a new undo group only on a mouse or key event, so without this an AI's edits came back several at a time. A read opens no group, so a poll that lands while you drag a handle leaves the drag one step. `call_method` records nothing.
+
+`material` and `sharedMaterial` mean what they mean in a Unity script. `MeshRenderer.material.color` gives this object its own copy of the material. The copy is made once and reused, and Ctrl+Z removes it. `MeshRenderer.sharedMaterial.color` changes the material asset for every object that uses it. That includes Unity's built-in Default-Material, which every primitive shares and whose changes are never saved. AkerMCP makes the copy itself rather than through `renderer.material`, which in edit mode logs an error for it. `MeshFilter.mesh` and the other members with a shared twin work the same way. Reading `material` reads the shared one, so a read never makes a copy.
 
 ---
 

@@ -148,6 +148,17 @@ namespace AkerMcp.Loopback
             var list = Fails(() => resolver.Set(state, "Waypoints", "[{\"x\":1,\"y\":2,\"z\":3}]"));
             check("a list member takes a JSON array given as text (what set_property sends for a Unity component's List<Vector3>)",
                 state.Waypoints.Count == 1 && state.Waypoints[0].y == 2, list);
+
+            // Unity records undo from this hook: the renderer has to be recorded before its material getter swaps the
+            // material, and the copy before its tint is written, or Ctrl+Z restores neither.
+            var log = new List<string>();
+            var renderer = new VmRenderer(log);
+            var visited = Fails(() => resolver.Set(renderer, "Material.Tint.y", "0.5",
+                holder => log.Add("visit " + (holder is VmMaterial m ? "material " + m.Name : holder.GetType().Name))));
+            var order = string.Join(" | ", log);
+            check("a write hands every object on its path to the hook before reading from it: the holder before its getter runs, the copy the getter made before it is written",
+                order == "visit VmRenderer | read Material | visit material copy | visit FakeVector" && renderer.Shared.Tint.y == 0.5f,
+                order + " / " + visited);
         }
 
         // ---- ReflectionCache: one member where GetProperty(name, IgnoreCase) threw AmbiguousMatchException ----
@@ -457,6 +468,32 @@ namespace AkerMcp.Loopback
     {
         public float orthographicSize { get; set; }
         [Obsolete("use orthographicSize")] public float orthoGraphicSize { get; set; }
+    }
+
+    /// <summary>
+    /// Shaped like Unity's Renderer in the editor: reading Material makes a copy of the shared one and assigns it, so the
+    /// read changes the renderer it is read from.
+    /// </summary>
+    public sealed class VmRenderer
+    {
+        private readonly List<string> _log;
+        public VmRenderer(List<string> log) { _log = log; }
+        public VmMaterial Shared = new VmMaterial { Name = "asset" };
+        public VmMaterial Material
+        {
+            get
+            {
+                _log.Add("read Material");
+                if (Shared.Name == "asset") Shared = new VmMaterial { Name = "copy" };
+                return Shared;
+            }
+        }
+    }
+
+    public sealed class VmMaterial
+    {
+        public string Name = "";
+        public FakeVector Tint;
     }
 
     /// <summary>The members a component holds: arrays, lists, a dictionary, structs inside collections, a guarded setter.</summary>

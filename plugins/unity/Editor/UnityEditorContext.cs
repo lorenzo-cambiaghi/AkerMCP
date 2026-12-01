@@ -84,8 +84,9 @@ namespace AkerMcp.Unity
         {
             var graph = new UnitySceneGraph();
             var node = graph.GetNode(objectPath);
-            if (node != null)
-                Selection.activeGameObject = node.UnderlyingObject as GameObject;
+            if (node == null) return;
+            UnityUndoGroup.BeginChange("MCP: Select"); // Unity records a selection change in Undo
+            Selection.activeGameObject = node.UnderlyingObject as GameObject;
         }
 
         public string? GetCurrentScenePath()

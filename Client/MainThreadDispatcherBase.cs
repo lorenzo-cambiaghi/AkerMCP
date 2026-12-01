@@ -35,11 +35,16 @@ namespace AkerMcp.Client
 
                     try
                     {
+                        BeforeEachAction();
                         tcs.TrySetResult(action());
                     }
                     catch (Exception ex)
                     {
                         tcs.TrySetException(ex);
+                    }
+                    finally
+                    {
+                        AfterEachAction();
                     }
                 }
                 finally
@@ -67,5 +72,14 @@ namespace AkerMcp.Client
         }
 
         protected abstract void ScheduleProcessQueue();
+
+        /// <summary>
+        /// Run on the main thread around each queued action — one per request in the handlers, the after hook even when the
+        /// action throws. Unity scopes its undo grouping to the request here. Nothing by default.
+        /// </summary>
+        protected virtual void BeforeEachAction() { }
+
+        /// <inheritdoc cref="BeforeEachAction"/>
+        protected virtual void AfterEachAction() { }
     }
 }

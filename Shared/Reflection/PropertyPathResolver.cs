@@ -37,12 +37,22 @@ namespace AkerMcp.Shared.Reflection
             return current;
         }
 
-        public void Set(object root, string path, object? value)
+        public void Set(object root, string path, object? value) => Set(root, path, value, null);
+
+        /// <summary>
+        /// <see cref="Set(object, string, object?)"/>, handing <paramref name="beforeRead"/> every object the path goes
+        /// through — the root, then each value a segment reads — before anything is read from or written to it. An engine
+        /// records them there for its undo: the object that changes is not always the root (MeshRenderer.sharedMaterial.color
+        /// changes the Material), and a getter can change its holder on the way (Unity's renderer.material assigns the copy
+        /// it makes), so the holder has to be recorded before it is read, not only before the last write.
+        /// </summary>
+        public void Set(object root, string path, object? value, Action<object>? beforeRead)
         {
             if (root == null) throw new ArgumentNullException(nameof(root));
             if (string.IsNullOrEmpty(path)) throw new ArgumentException("Path cannot be empty", nameof(path));
 
             var segments = SplitPath(path);
+            beforeRead?.Invoke(root);
 
             if (segments.Count == 1)
             {
@@ -58,6 +68,7 @@ namespace AkerMcp.Shared.Reflection
                 if (chain[i] == null)
                     throw new PropertyPathException($"'{string.Join(".", segments.Take(i))}' is null");
                 chain[i + 1] = ResolveSingle(chain[i]!, segments[i]);
+                if (chain[i + 1] is { } holder) beforeRead?.Invoke(holder);
             }
 
             var parent = chain[segments.Count - 1];

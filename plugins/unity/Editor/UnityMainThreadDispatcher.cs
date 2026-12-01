@@ -24,6 +24,10 @@ namespace AkerMcp.Unity
         // The editor ticks the queue every update; there is nothing to schedule.
         protected override void ScheduleProcessQueue() { }
 
+        // One Ctrl+Z step per request that changes something (UnityUndoGroup).
+        protected override void BeforeEachAction() => UnityUndoGroup.RequestStarting();
+        protected override void AfterEachAction() => UnityUndoGroup.RequestFinished();
+
         private void OnEditorUpdate()
         {
             ProcessQueue();

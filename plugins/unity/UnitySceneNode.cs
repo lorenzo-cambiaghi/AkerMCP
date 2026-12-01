@@ -117,6 +117,13 @@ namespace AkerMcp.Unity
         private object? Read(Component component, string memberPath) =>
             _resolver.Resolve(component, Application.isPlaying ? memberPath : SharedMembers.ToSharedPath(component.GetType(), memberPath));
 
+        /// <summary>
+        /// Sets the property and records it as the editor's own edits are: in Undo, marked changed, and as an override on a
+        /// prefab instance (<see cref="UnityChangeRecorder"/>). <c>material</c> means what it means in a script, this
+        /// renderer's own copy (<see cref="UnityOwnCopy"/>). Writing through sharedMaterial instead would recolour every
+        /// object that uses the material — every primitive, for Unity's built-in Default-Material, and that change is never
+        /// saved.
+        /// </summary>
         public void SetProperty(string propertyPath, object? value)
         {
             // Direct GameObject properties
@@ -126,14 +133,14 @@ namespace AkerMcp.Unity
             // A component named by its type: the form the guide documents and inspect lists
             if (TrySplitComponentPrefix(propertyPath, out var named, out var member) && TryResolveOnComponent(named, member))
             {
-                _resolver.Set(named, member, value);
+                SetRecorded(named, member, value, propertyPath);
                 return;
             }
 
             // Try Transform first
             if (TryResolveOnComponent(_go.transform, propertyPath))
             {
-                _resolver.Set(_go.transform, propertyPath, value);
+                SetRecorded(_go.transform, propertyPath, value, propertyPath);
                 return;
             }
 
@@ -148,7 +155,7 @@ namespace AkerMcp.Unity
                 {
                     try
                     {
-                        _resolver.Set(component, propertyPath, value);
+                        SetRecorded(component, propertyPath, value, propertyPath);
                         return;
                     }
                     catch (PropertyValueException) { throw; }
@@ -159,6 +166,22 @@ namespace AkerMcp.Unity
             throw firstFailure ?? new PropertyPathException(
                 $"Cannot set property '{propertyPath}' on '{Name}' — not found on any component");
         }
+
+        private void SetRecorded(Component component, string memberPath, object? value, string propertyPath)
+        {
+            // The value is converted before anything is copied or recorded: a value refused only at the last step used to
+            // leave the material copy on the renderer, and a step in Undo, behind the error.
+            var targetType = _resolver.GetTargetType(component.GetType(), memberPath);
+            if (targetType != null) value = PropertyPathResolver.ConvertValue(value, targetType);
+
+            var label = UndoLabel(propertyPath);
+            var recorder = new UnityChangeRecorder(label);
+            var path = UnityOwnCopy.Prepare(component, memberPath, recorder, label);
+            _resolver.Set(component, path, value, recorder.Record);
+            recorder.Commit();
+        }
+
+        private string UndoLabel(string propertyPath) => $"MCP: Set {propertyPath} on {_go.name}";
 
         private static readonly MethodInvoker Invoker = new MethodInvoker();
 
@@ -328,14 +351,21 @@ namespace AkerMcp.Unity
 
         private bool TrySetGameObjectProperty(string propertyPath, object? value)
         {
+            Action apply;
             switch (propertyPath.ToLowerInvariant())
             {
-                case "name": _go.name = value?.ToString() ?? ""; return true;
-                case "tag": _go.tag = value?.ToString() ?? "Untagged"; return true;
-                case "layer": _go.layer = Convert.ToInt32(value); return true;
-                case "activeself": _go.SetActive(Convert.ToBoolean(value)); return true;
+                case "name": apply = () => _go.name = value?.ToString() ?? ""; break;
+                case "tag": apply = () => _go.tag = value?.ToString() ?? "Untagged"; break;
+                case "layer": apply = () => _go.layer = Convert.ToInt32(value); break;
+                case "activeself": apply = () => _go.SetActive(Convert.ToBoolean(value)); break;
                 default: return false;
             }
+
+            var recorder = new UnityChangeRecorder(UndoLabel(propertyPath));
+            recorder.Record(_go);
+            apply();
+            recorder.Commit();
+            return true;
         }
 
         /// <summary>

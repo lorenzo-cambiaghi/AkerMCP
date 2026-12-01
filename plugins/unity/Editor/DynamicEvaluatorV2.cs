@@ -206,6 +206,8 @@ namespace AkerMcp.Unity
                     if (!snippet.HasTypes) _compiled.Add(key, execute);
                 }
 
+                // A script that records undo is one Ctrl+Z step, its own: not merged into the previous request's.
+                UnityUndoGroup.BeginChange("MCP: execute");
                 var instance = Activator.CreateInstance(execute.DeclaringType!);
                 var returnValue = execute.Invoke(instance, null);
 

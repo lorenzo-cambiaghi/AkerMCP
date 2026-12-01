@@ -68,6 +68,33 @@ not run inside an editor. First smoke test on each, in order of risk:
 - [ ] **Stride: placed sprites** are real entities now, referencing the sheet through
       `AttachedReferenceManager.CreateProxyObject`.
 
+## Unity editor checks
+
+`samples/unity/Assets/Editor/AkerMcpEditorChecks.cs` runs the adapter's undo mechanics inside a real
+Unity editor, where the loopback cannot reach. Requests go through the plugin's own dispatcher, and it
+cleans up after itself:
+
+```
+Unity.exe -batchmode -projectPath samples/unity -executeMethod AkerMcpEditorChecks.Run -logFile checks.log
+```
+
+The exit code is 0 or 1; grep the log for `[checks]`. Measured with it in 6000.6.5 (37 checks, each
+mechanism sabotaged once):
+- Without a new undo group, a create and the edits after it came back as one Ctrl+Z.
+- A group opened when a request starts, rather than at its first change, cut a user's drag in two
+  when a read landed in the middle of it.
+- Without `Undo.RecordObject`, a script field written by `set_property` did not make the scene dirty.
+- `RecordObject` alone does not mark an asset reached through the path, which is what `SetDirty` is for.
+  Marking every object on the path instead made the scene dirty for an asset edit.
+- `EditorSceneManager.SaveScene` writes changed assets too, as File > Save does.
+- `renderer.material` logs an Error in edit mode, once per renderer, and its copy outlives Ctrl+Z.
+- A prefab instance edit survives save and reload even without the explicit override record.
+
+Not covered yet:
+- [ ] **Ctrl+Z from the keyboard in an open editor**, and the Edit menu's label. `Undo.PerformUndo`
+      is the same operation, but it has only been driven from the checks.
+- [ ] **Play Mode.** `set_property` records undo there too, and it only marks assets changed.
+
 ## Setup and updates (v1.7.0): what was seen working, and what was not
 
 `Shared/Setup` (client catalog, config patcher, installed server, entry classification) is shared by
@@ -105,13 +132,6 @@ Not built:
 
 ## After the November 2026 review: not built, and why
 
-- **Unity `set_property` undo, and the dirty mark.** No `Undo.RecordObject`, no
-  `EditorUtility.SetDirty`, no `PrefabUtility.RecordPrefabInstancePropertyModifications`: an
-  edit is not in Ctrl+Z, nothing marks the object changed, and on a prefab instance in edit mode
-  it is lost when the scene reloads. Record the object that owns the leaf (the Material for
-  `material.color`, not the renderer). Confirmed in the review and not done: it fell between the
-  two changes that touched Unity. The most visible gap of the two engines, since `create` and
-  `delete` are already undoable.
 - **Godot `set_property` undo.** `EditorUndoRedoManager` takes (object, method): a Godot-bound
   property goes through `AddDoProperty`/`AddUndoProperty`, a nested path through `set_indexed`,
   a C#-only property needs a small `[Tool]` GodotObject that applies a captured setter.
@@ -140,6 +160,14 @@ Not built:
 ## Known limits, decided rather than pending
 
 Listed so nobody spends an afternoon rediscovering them as bugs.
+
+- **On Unity, `set_property` writes `material` as a script would.** `MeshRenderer.material.color`
+  gives that renderer its own copy, saved in the scene; `sharedMaterial` changes the material asset
+  for every object that uses it. Routing `material` writes to `sharedMaterial` was proposed, to avoid
+  the copy. But "make this cube red" would then turn every primitive red, because they all share the
+  built-in Default-Material, and that change is never saved. The copy is made by `UnityOwnCopy`, not
+  by `renderer.material`: in edit mode that getter logs an Error for every renderer it copies, and
+  its copy is not in Undo.
 
 - **Consent belongs to the connected engine.** It governs every OS-level call whatever
   window that call names. So a second editor's window is refused while this one has revoked

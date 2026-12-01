@@ -18,7 +18,7 @@
   <img src="docs/images/unity-execution-demo.png" alt="AkerMCP in Unity: a ring of spheres spawned by one execute call" width="880">
 </p>
 
-AkerMCP is an MCP server that runs on your machine, next to the editor, and lets an AI client (Claude Code, Codex, Cursor, Copilot, Cline, Antigravity, any stdio MCP client) work inside a running C# game editor: read the scene, change it (objects created or deleted are steps in the editor's undo history), run C# on the editor's main thread, take a screenshot, enter play mode and check what happened. One server and one tool set for three engines, Unity, Godot and Stride Game Studio, each behind a small adapter over the same core.
+AkerMCP is an MCP server that runs on your machine, next to the editor, and lets an AI client (Claude Code, Codex, Cursor, Copilot, Cline, Antigravity, any stdio MCP client) work inside a running C# game editor: read the scene, change it (`create`, `delete` and `set_property` are steps in the editor's undo history; on Godot, so far, `create` and `delete`), run C# on the editor's main thread, take a screenshot, enter play mode and check what happened. One server and one tool set for three engines, Unity, Godot and Stride Game Studio, each behind a small adapter over the same core.
 
 ## Why AkerMCP?
 
@@ -52,7 +52,7 @@ That session and a second one, where the model wrote an HLSL include and a whole
 |---|:--:|:--:|:--:|
 | Inspect · query · get/set property (incl. nested) | ✅ | ✅ | ✅ |
 | `call_method` · `create` · `delete` | ✅ | ✅ | ✅ |
-| Edits in the editor's own Undo history | ◑ | ◑ | ✅ |
+| Edits in the editor's own Undo history | ✅ | ◑ | ✅ |
 | `execute`: arbitrary C# via Roslyn | ✅ | ✅ | ✅ |
 | Selection · console logs · recompile/compile-errors | ✅ | ✅ | ✅ |
 | Scene-view screenshot **with editor gizmos** | ✅ | ✅ | ✅ |
@@ -66,7 +66,7 @@ That session and a second one, where the model wrote an HLSL include and a whole
 | Scene management (`new_scene` · `open_scene` · `save_scene`) | ✅ | ✅ | ✅ |
 | **Runtime loop** (`enter_play`/`exit_play` · `capture_sequence` · `send_input`) | ✅ | ◑ | ◑ |
 
-Every ✅ is implemented and was verified live in that engine's editor; the fixes v1.6.0 makes inside the adapters (Godot's undo for create and delete among them) compile against each engine and are not all run in its editor yet, and `todo.md` lists which. A ❌ answers with an error that names what is missing rather than failing quietly: Stride has no sound importer yet and no build target or platform settings to change, and the primitive catalog carries Unity variants only. A ◑ is part of the row: Unity and Godot put `create`, `delete` and the objects `create_sprite`/`create_sound` place in the editor's Undo history, but not `set_property` yet, which only Stride records (through its Quantum graph); Godot has no build target to switch, since the platform is picked per export preset, but its presets' settings can be changed; the runtime loop is detailed under [Runtime loop](docs/tools.md#runtime-loop). The window tools are the exception to the whole table, since they talk to the operating system, Windows or macOS, and work with no engine connected at all: they are how you see and dismiss a modal dialog that has frozen the editor's main thread. `ui_action` extends that OS-level path from looking to acting — clicking and typing in the pixels of the screenshot it returns. It is verified on Windows; the macOS implementation (Quartz `CGEvent`, plus window geometry and by-title capture that macOS had stubs for until now) is written but has not yet been run on a Mac, and says so rather than pretending otherwise. Linux has neither half.
+Every ✅ is implemented and was verified live in that engine's editor; the fixes v1.6.0 makes inside the adapters (Godot's undo for create and delete among them) compile against each engine and are not all run in its editor yet, and `todo.md` lists which. A ❌ answers with an error that names what is missing rather than failing quietly: Stride has no sound importer yet and no build target or platform settings to change, and the primitive catalog carries Unity variants only. A ◑ is part of the row: Godot puts `create`, `delete` and the objects `create_sprite`/`create_sound` place in the editor's Undo history, but not `set_property` yet, which Unity and Stride record (Stride through its Quantum graph; Unity's undo is checked by `AkerMcpEditorChecks` in a 6000.6 editor run in batchmode, see `todo.md`); Godot has no build target to switch, since the platform is picked per export preset, but its presets' settings can be changed; the runtime loop is detailed under [Runtime loop](docs/tools.md#runtime-loop). The window tools are the exception to the whole table, since they talk to the operating system, Windows or macOS, and work with no engine connected at all: they are how you see and dismiss a modal dialog that has frozen the editor's main thread. `ui_action` extends that OS-level path from looking to acting — clicking and typing in the pixels of the screenshot it returns. It is verified on Windows; the macOS implementation (Quartz `CGEvent`, plus window geometry and by-title capture that macOS had stubs for until now) is written but has not yet been run on a Mac, and says so rather than pretending otherwise. Linux has neither half.
 
 ## Quick Start (Recommended)
 

@@ -54,6 +54,7 @@ namespace AkerMcp.Unity
             if (place)
             {
                 var sprite = AssetDatabase.LoadAssetAtPath<Sprite>(assetPath);
+                UnityUndoGroup.BeginChange("MCP: Create Sprite Placeholder");
                 var go = new GameObject(safeName);
                 var sr = go.AddComponent<SpriteRenderer>();
                 sr.sprite = sprite;

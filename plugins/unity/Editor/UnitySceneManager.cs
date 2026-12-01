@@ -91,6 +91,10 @@ namespace AkerMcp.Unity
                 ok = EditorSceneManager.SaveScene(scene, path);
                 target = path!;
             }
+            // set_property marks an asset it reaches through the scene (a material, a ScriptableObject) as changed, and the
+            // AI's save_scene has to keep it. 6000.6's SaveScene already writes changed assets, as File > Save does
+            // (measured in AkerMcpEditorChecks); saving them here makes it so on every version.
+            if (ok) AssetDatabase.SaveAssets();
             return new SceneResult { ScenePath = target, Message = ok ? $"Saved scene to {target}." : "Scene save failed." };
         }
 
