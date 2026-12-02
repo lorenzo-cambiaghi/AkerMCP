@@ -119,7 +119,8 @@ JSON examples:
                   └──────────┬───────────┘
                              │ Named Pipe + MessagePack
                   ┌──────────▼───────────┐
-                  │   Engine Plugin      │   runs inside Unity / Godot / Stride / Flax
+                  │   Engine Plugin      │   runs inside Unity / Godot / Stride, or is
+                  │                      │   aker-mcp remote for a bridged engine
                   │   ISceneGraph impl   │
                   └──────────────────────┘
 ```
