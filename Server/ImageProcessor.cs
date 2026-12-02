@@ -51,8 +51,25 @@ namespace AkerMcp.Server
             var (rgba, srcW, srcH) = Decode(sourceBytes);
             var (w, h) = FitWithin(srcW, srcH, maxDimension);
             if (w != srcW || h != srcH)
-                rgba = Resampler.ToBytes(Resampler.Area(Resampler.FromBytes(rgba), srcW, srcH, w, h));
+                rgba = Resampler.AreaBytes(rgba, srcW, srcH, w, h);
+            OnBlack(rgba);
             return new NormalizedImage(Codecs.EncodeJpeg(rgba, w, h, quality), srcW, srcH, w, h);
+        }
+
+        /// <summary>
+        /// A JPEG has no alpha: what is transparent in a capture is shown on black, shrunk or not. The colour of a fully
+        /// transparent pixel used to come through when the image kept its size, and black when it was shrunk.
+        /// </summary>
+        private static void OnBlack(byte[] rgba)
+        {
+            for (int i = 0; i < rgba.Length; i += 4)
+            {
+                int a = rgba[i + 3];
+                if (a == 255) continue;
+                rgba[i] = (byte)((rgba[i] * a + 127) / 255);
+                rgba[i + 1] = (byte)((rgba[i + 1] * a + 127) / 255);
+                rgba[i + 2] = (byte)((rgba[i + 2] * a + 127) / 255);
+            }
         }
 
         /// <summary>
@@ -70,11 +87,13 @@ namespace AkerMcp.Server
         private static (byte[] rgba, int width, int height) Decode(byte[] sourceBytes)
             => Codecs.DecodePngOrJpeg(sourceBytes);
 
-        private static (int w, int h) FitWithin(int srcW, int srcH, int max)
+        internal static (int w, int h) FitWithin(int srcW, int srcH, int max)
         {
+            max = System.Math.Max(1, max);
             if (srcW <= max && srcH <= max) return (srcW, srcH);
             double scale = (double)max / System.Math.Max(srcW, srcH);
-            return ((int)(srcW * scale), (int)(srcH * scale));
+            // At least one pixel a side: a 4000x1 strip shrunk to 1920 wide is 1 high, not 0 (which failed the encode).
+            return (System.Math.Max(1, (int)(srcW * scale)), System.Math.Max(1, (int)(srcH * scale)));
         }
     }
 }

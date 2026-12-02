@@ -151,6 +151,47 @@ namespace AkerMcp.Loopback
             var tooLarge = Fails(() => Codecs.DecodePngOrJpeg(huge));
             check("a capture larger than 16384 on a side is refused from its header, before decoding",
                 tooLarge.Contains("20000x10") && tooLarge.Contains("16384"), tooLarge);
+            // 8000 x 8000 is within the side bound: refused for its pixels, before a 256 MB decode and the resize after it.
+            var square = Codecs.EncodePng(new byte[4 * 4], 2, 2);
+            square[18] = 0x1F; square[19] = 0x40; square[22] = 0x1F; square[23] = 0x40;   // 8000 and 8000, big-endian
+            var tooMany = Fails(() => Codecs.DecodePngOrJpeg(square));
+            check("a capture with more than 40 million pixels is refused from its header, whatever its sides",
+                tooMany.Contains("8000x8000") && tooMany.Contains("million"), tooMany);
+
+            // A strip: shrunk to 1920 wide it is one pixel high, not zero (which failed the JPEG encoder).
+            var strip = new byte[4000 * 1 * 4];
+            for (int i = 3; i < strip.Length; i += 4) strip[i] = 255;
+            string? stripError = null;
+            NormalizedImage stripped = default;
+            try { stripped = ImageProcessor.Normalize(Codecs.EncodePng(strip, 4000, 1)); }
+            catch (Exception ex) { stripError = ex.Message; }
+            check("a 4000x1 capture shrinks to 1920x1, not to a side of zero",
+                stripError == null && stripped.Width == 1920 && stripped.Height == 1, stripError ?? $"{stripped.Width}x{stripped.Height}");
+
+            // A transparent pixel's colour does not reach the JPEG: shown on black, shrunk or not.
+            var clear = new byte[2 * 2 * 4];
+            for (int i = 0; i < clear.Length; i += 4) { clear[i] = 255; clear[i + 3] = 0; }
+            var (onBlack, _, _) = Codecs.DecodePngOrJpeg(ImageProcessor.Normalize(Codecs.EncodePng(clear, 2, 2)).Bytes);
+            check("a fully transparent capture pixel is black in the JPEG, not its hidden colour", onBlack[0] < 16, $"red {onBlack[0]}");
+
+            // A stroke's pieces all wound the same way at a 1024 sprite's supersampled coordinates (around 3800): in float
+            // a thin join's area lost its sign there, and the non-zero fill of the pieces cancelled it.
+            var ring = new System.Numerics.Vector2[64];
+            for (int k = 0; k < ring.Length; k++)
+                ring[k] = new System.Numerics.Vector2(3800 + 100 * MathF.Cos(k * MathF.Tau / ring.Length), 3800 + 100 * MathF.Sin(k * MathF.Tau / ring.Length));
+            var strokePieces = Stroker.Stroke(new Polyline(ring, true), 2f);
+            int negative = strokePieces.Count(p => Stroker.SignedArea(p.Points) < 0);
+            check("every piece of a stroke is wound the same way, at the coordinates of a large supersampled sprite",
+                strokePieces.Count > 64 && negative == 0, $"{negative} of {strokePieces.Count} pieces the other way");
+
+            // A gradient line of 8e37 is finite in the spec and infinite squared in float: t was NaN, one stop threw.
+            var farOne = Sprite("{\"width\":8,\"height\":8,\"shapes\":[{\"type\":\"rect\",\"w\":8,\"h\":8,\"fill\":{\"gradient\":\"linear\",\"x2\":8e37," +
+                "\"stops\":[{\"offset\":0,\"color\":\"#f00\"}]}}]}", 8);
+            var farTwo = Sprite("{\"width\":8,\"height\":8,\"shapes\":[{\"type\":\"rect\",\"w\":8,\"h\":8,\"fill\":{\"gradient\":\"linear\",\"x2\":8e37," +
+                "\"stops\":[{\"offset\":0,\"color\":\"#f00\"},{\"offset\":1,\"color\":\"#00f\"}]}}]}", 8);
+            check("a gradient far larger than its shape paints it, with one stop or two",
+                farOne.error == null && farTwo.error == null && Opaque(farOne.image!, 200) == 64 && Opaque(farTwo.image!, 200) == 64,
+                (farOne.error ?? "") + (farTwo.error ?? "") + (farOne.image == null ? "" : $" {Opaque(farOne.image, 200)}/{Opaque(farTwo.image!, 200)}"));
         }
 
         // ---- SVG path data: the number grammar and where a subpath starts ----

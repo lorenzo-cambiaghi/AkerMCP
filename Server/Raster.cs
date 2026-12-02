@@ -324,14 +324,12 @@ namespace AkerMcp.Server
     public sealed class LinearGradientPaint : Paint
     {
         private readonly Vector2 _p1, _d;
-        private readonly float _lengthSquared;
         private readonly (float offset, Vector4 color)[] _stops;
 
         public LinearGradientPaint(Vector2 p1, Vector2 p2, IReadOnlyList<(float offset, Rgba color)> stops)
         {
             _p1 = p1;
             _d = p2 - p1;
-            _lengthSquared = _d.LengthSquared();
             var sorted = new List<(float, Vector4)>();
             foreach (var (offset, color) in stops)
                 sorted.Add((Math.Clamp(offset, 0f, 1f), new Vector4(color.R, color.G, color.B, color.A) / 255f));
@@ -341,7 +339,11 @@ namespace AkerMcp.Server
 
         public override Vector4 At(float x, float y)
         {
-            float t = _lengthSquared > 0 ? Vector2.Dot(new Vector2(x, y) - _p1, _d) / _lengthSquared : 0f;
+            // In double: a gradient line of 1e37 is a finite spec, and its squared length in float is infinite (t NaN).
+            double dx = x - _p1.X, dy = y - _p1.Y;
+            double lengthSquared = (double)_d.X * _d.X + (double)_d.Y * _d.Y;
+            double projected = lengthSquared > 0 ? (dx * _d.X + dy * _d.Y) / lengthSquared : 0;
+            float t = double.IsFinite(projected) ? (float)projected : 0f;
             Vector4 c;
             if (t <= _stops[0].offset) c = _stops[0].color;
             else if (t >= _stops[^1].offset) c = _stops[^1].color;
@@ -568,16 +570,24 @@ namespace AkerMcp.Server
             return new[] { v, a, v + bisector * (hw / cosHalf), b };
         }
 
+        internal static double SignedArea(Vector2[] polygon)
+        {
+            // In double and relative to the first point: in float, at a few thousand pixels (a 1024 sprite supersampled)
+            // each product loses its last unit, and a thin join's sign came out wrong.
+            double area = 0;
+            var o = polygon[0];
+            for (int i = 1; i + 1 < polygon.Length; i++)
+            {
+                double px = polygon[i].X - o.X, py = polygon[i].Y - o.Y;
+                double qx = polygon[i + 1].X - o.X, qy = polygon[i + 1].Y - o.Y;
+                area += px * qy - qx * py;
+            }
+            return area / 2;
+        }
+
         private static Polyline Oriented(Vector2[] polygon)
         {
-            float area = 0;
-            for (int i = 0; i < polygon.Length; i++)
-            {
-                var p = polygon[i];
-                var q = polygon[(i + 1) % polygon.Length];
-                area += p.X * q.Y - q.X * p.Y;
-            }
-            if (area < 0) Array.Reverse(polygon);
+            if (SignedArea(polygon) < 0) Array.Reverse(polygon);
             return new Polyline(polygon, true);
         }
     }
@@ -616,11 +626,13 @@ namespace AkerMcp.Server
             return bytes;
         }
 
-        /// <summary>Premultiplied RGBA from sw x sh to dw x dh: separable, a horizontal pass then a vertical one.</summary>
-        public static float[] Area(float[] src, int sw, int sh, int dw, int dh)
+        /// <summary>8-bit RGBA from sw x sh to dw x dh, averaged premultiplied (a transparent pixel adds no colour).</summary>
+        public static byte[] AreaBytes(byte[] src, int sw, int sh, int dw, int dh)
         {
+            // The horizontal pass straight from the bytes, premultiplying as it reads: the image is never in floats whole.
             var columns = Weights(sw, dw);
-            var tmp = new float[dw * sh * 4];
+            var tmp = new float[Size(dw, sh)];
+            const float unit = 1f / 255f;
             for (int y = 0; y < sh; y++)
             {
                 for (int x = 0; x < dw; x++)
@@ -629,14 +641,55 @@ namespace AkerMcp.Server
                     foreach (var (index, w) in columns[x])
                     {
                         int s = (y * sw + index) * 4;
-                        r += src[s] * w; g += src[s + 1] * w; b += src[s + 2] * w; a += src[s + 3] * w;
+                        float alpha = src[s + 3] * unit;
+                        float wa = w * alpha * unit;
+                        r += src[s] * wa; g += src[s + 1] * wa; b += src[s + 2] * wa; a += alpha * w;
                     }
                     int t = (y * dw + x) * 4;
                     tmp[t] = r; tmp[t + 1] = g; tmp[t + 2] = b; tmp[t + 3] = a;
                 }
             }
+            return ToBytes(Vertical(tmp, sh, dw, dh));
+        }
+
+        /// <summary>Premultiplied RGBA from sw x sh to dw x dh: separable, a horizontal pass then a vertical one.</summary>
+        public static float[] Area(float[] src, int sw, int sh, int dw, int dh)
+            => Vertical(Horizontal(sw, sh, dw, (s, i) => src[i + s]), sh, dw, dh);
+
+        private static int Size(int w, int h)
+        {
+            long n = (long)w * h * 4;
+            if (w <= 0 || h <= 0 || n > int.MaxValue) throw new ArgumentException($"{w}x{h} is not a size this resize takes");
+            return (int)n;
+        }
+
+        // The horizontal pass reads the source through 'channel' (channel 0..3, index of the pixel's first byte), so a byte
+        // image is shrunk without being turned into floats whole first.
+        private static float[] Horizontal(int sw, int sh, int dw, Func<int, int, float> channel)
+        {
+            var columns = Weights(sw, dw);
+            var tmp = new float[Size(dw, sh)];
+            for (int y = 0; y < sh; y++)
+            {
+                for (int x = 0; x < dw; x++)
+                {
+                    float r = 0, g = 0, b = 0, a = 0;
+                    foreach (var (index, w) in columns[x])
+                    {
+                        int s = (y * sw + index) * 4;
+                        r += channel(0, s) * w; g += channel(1, s) * w; b += channel(2, s) * w; a += channel(3, s) * w;
+                    }
+                    int t = (y * dw + x) * 4;
+                    tmp[t] = r; tmp[t + 1] = g; tmp[t + 2] = b; tmp[t + 3] = a;
+                }
+            }
+            return tmp;
+        }
+
+        private static float[] Vertical(float[] tmp, int sh, int dw, int dh)
+        {
             var rows = Weights(sh, dh);
-            var dst = new float[dw * dh * 4];
+            var dst = new float[Size(dw, dh)];
             for (int y = 0; y < dh; y++)
             {
                 for (int x = 0; x < dw; x++)
@@ -692,6 +745,12 @@ namespace AkerMcp.Server
         /// <summary>The largest side a capture may have: far above any screen, far below an allocation that fails.</summary>
         public const int MaxSide = 16384;
 
+        /// <summary>
+        /// The most pixels a capture may have: an 8K screen (7680x4320, 33 million) fits. A side bound alone let 16384x16384
+        /// through, a gigabyte decoded and four more as floats.
+        /// </summary>
+        public const long MaxPixels = 40_000_000;
+
         public static (byte[] rgba, int width, int height) DecodePngOrJpeg(byte[] bytes)
         {
             bool png = bytes.Length >= 8 && bytes[0] == 0x89 && bytes[1] == 0x50 && bytes[2] == 0x4E && bytes[3] == 0x47
@@ -708,8 +767,9 @@ namespace AkerMcp.Server
                 info = ImageInfo.FromStream(stream);
             if (info is not ImageInfo i || i.Width <= 0 || i.Height <= 0)
                 throw new NotSupportedException($"The {(png ? "PNG" : "JPEG")}'s header cannot be read, or describes an image too large to decode.");
-            if (i.Width > MaxSide || i.Height > MaxSide)
-                throw new NotSupportedException($"The image is {i.Width}x{i.Height}; captures are at most {MaxSide} on a side.");
+            if (i.Width > MaxSide || i.Height > MaxSide || (long)i.Width * i.Height > MaxPixels)
+                throw new NotSupportedException(
+                    $"The image is {i.Width}x{i.Height}; captures are at most {MaxSide} on a side and {MaxPixels / 1_000_000} million pixels.");
             ImageResult image;
             try { image = ImageResult.FromMemory(bytes, StbImageSharp.ColorComponents.RedGreenBlueAlpha); }
             catch (Exception e) when (e is not OutOfMemoryException)
