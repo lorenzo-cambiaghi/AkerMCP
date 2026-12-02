@@ -4,7 +4,7 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
-using System.Text.RegularExpressions;
+using AkerMcp.Client;
 using AkerMcp.Shared.Abstraction;
 using Stride.Core;
 using Stride.Core.Assets;
@@ -62,7 +62,26 @@ namespace AkerMcp.StrideAdapter
             };
         }
 
+        // The waits below pump Game Studio's dispatcher (StrideUiWait), and a request queued there runs inside them: a
+        // second enter_play started a second build and a second game, an exit_play disposed the game EnterPlay was still
+        // waiting on. One enter or exit at a time; the other is told so.
+        private bool _busy;
+
+        private PlayState Busy() => new PlayState
+        {
+            IsPlaying = Running,
+            Error = "enter_play is still building or starting the game (or exit_play closing it): ask again when it is done."
+        };
+
         public PlayState EnterPlay()
+        {
+            if (_busy) return Busy();
+            _busy = true;
+            try { return Enter(); }
+            finally { _busy = false; }
+        }
+
+        private PlayState Enter()
         {
             if (Running) return GetState();
 
@@ -114,16 +133,23 @@ namespace AkerMcp.StrideAdapter
         /// </summary>
         internal static string? BuiltExecutable(string buildOutput, string projectName)
         {
-            foreach (Match m in Regex.Matches(buildOutput, @"^\s*(?<project>\S+) -> (?<path>.+\.dll)\s*$", RegexOptions.Multiline))
+            foreach (var dll in BuildOutput.AssembliesOf(buildOutput, projectName))
             {
-                if (!string.Equals(m.Groups["project"].Value, projectName, StringComparison.OrdinalIgnoreCase)) continue;
-                var exe = Path.ChangeExtension(m.Groups["path"].Value.Trim(), ".exe");
+                var exe = Path.ChangeExtension(dll, ".exe");
                 if (File.Exists(exe)) return exe;
             }
             return null;
         }
 
         public PlayState ExitPlay()
+        {
+            if (_busy) return Busy();
+            _busy = true;
+            try { return Exit(); }
+            finally { _busy = false; }
+        }
+
+        private PlayState Exit()
         {
             if (Running)
             {

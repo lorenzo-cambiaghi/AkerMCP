@@ -170,4 +170,40 @@ check('AkerMCP > AI clients opens the window; its Connect writes Codex\'s config
 const disconnected = await press('Disconnect');
 check('and Disconnect, on the row as it is redrawn, takes the entry out', /^Disconnect\|/.test(disconnected) && !disconnected.includes('game-engine'), disconnected);
 
+// ---- Stop, with a game running -------------------------------------------------------------------------------------
+// The window keeps its plugin across a Stop: it must say Stopped (it read a pipe name that stayed set, and said Running),
+// and the game enter_play started must close with it (nothing could end it after). Stop is pressed a second after this
+// execute has answered, or it would close the pipe the answer goes back on; what the window says then goes to a file.
+const replay = stateIn((await call('enter_play')).text);
+const secondGame = replay?.processId ?? 0;
+const stoppedFile = join(homes, 'stopped.txt');
+const scheduled = json((await call('execute', { code: `using System.Linq;
+using System.Reflection;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Threading;
+var window = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.GetType().Name == "StrideConnectWindow");
+if (window == null) return "no window";
+var flags = BindingFlags.NonPublic | BindingFlags.Instance;
+var button = (Button)window.GetType().GetField("_startStop", flags).GetValue(window);
+var status = (TextBlock)window.GetType().GetField("_status", flags).GetValue(window);
+if ((button.Content as string) != "Stop") return "the button says " + button.Content;
+var timer = new DispatcherTimer(DispatcherPriority.Normal, window.Dispatcher) { Interval = System.TimeSpan.FromSeconds(1) };
+timer.Tick += (s, e) =>
+{
+    timer.Stop();
+    button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    System.IO.File.WriteAllText(@"${stoppedFile}", status.Text + "|" + button.Content);
+};
+timer.Start();
+return "scheduled";`, timeout_ms: 10000 })).text)?.returnValue;
+let stoppedSays = null;
+for (let i = 0; i < 60 && stoppedSays === null; i++) { await sleep(500); if (existsSync(stoppedFile)) stoppedSays = readFileSync(stoppedFile, 'utf8'); }
+await sleep(500);
+check('Stop in the window: it says Stopped, and the game enter_play started is closed with it',
+  scheduled === 'scheduled' && secondGame > 0 && stoppedSays === 'Stopped|Start' && !alive(secondGame),
+  `${scheduled} | game ${secondGame} alive ${secondGame > 0 && alive(secondGame)} | window: ${stoppedSays}`);
+if (secondGame > 0 && alive(secondGame)) spawnSync('taskkill', ['/PID', String(secondGame), '/T', '/F'], { stdio: 'ignore' });
+
 finish();

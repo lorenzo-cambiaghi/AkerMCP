@@ -1,4 +1,5 @@
 #nullable enable
+using System;
 using System.Windows.Threading;
 using AkerMcp.Client;
 using AkerMcp.Shared.Abstraction;
@@ -36,15 +37,15 @@ namespace AkerMcp.StrideAdapter
         protected override IEditorContext? CreateEditorContext() => _editorContext = new StrideEditorContext(_session);
 
         /// <summary>
-        /// Stops the pipe server and releases what the base class does not know about:
-        /// the editor context's hook on Stride's static GlobalLogger.
+        /// Stops the pipe server and releases what the base class does not know about: the editor context's hook on
+        /// Stride's static GlobalLogger, and the game enter_play started. Nothing could end that game after this (a new
+        /// plugin has a controller of its own), so it was left running, an orphan; it is closed as exit_play closes it.
         /// </summary>
-        /// <summary>The pipe this editor answers on, or null while stopped.</summary>
-        public string? CurrentPipeName => Config.PipeName;
-
         public void Shutdown()
         {
             Stop();
+            try { _play?.ExitPlay(); } catch (Exception) { /* the game went meanwhile */ }
+            _play = null;
             _editorContext?.Dispose();
             _editorContext = null;
         }
@@ -62,7 +63,8 @@ namespace AkerMcp.StrideAdapter
         protected override ISpriteImporter? CreateSpriteImporter() => new StrideSpriteImporter();
         protected override ISoundImporter? CreateSoundImporter() => new StrideSoundImporter();
         protected override ISceneManager? CreateSceneManager() => new StrideSceneManager();
-        protected override IPlayModeController? CreatePlayModeController() => new StridePlayModeController(_session);
+        protected override IPlayModeController? CreatePlayModeController() => _play = new StridePlayModeController(_session);
+        private StridePlayModeController? _play;
         protected override IAssetSearch? CreateAssetSearch() => new StrideAssetSearch(_session);
 
         protected override void Log(string message)
