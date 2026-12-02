@@ -133,7 +133,7 @@ Tried with a local bare repository as the remote: a fresh 6000.6.5 project insta
 missing-meta warning. A second version pushed to the same remote moved `upm` forward, and the
 project following `#upm` picked it up. Pushing again a version already there changes nothing.
 
-- [ ] **The first real release with it** (v1.7.1): the URL on GitHub, from a project that has never
+- [ ] **The first real release with it** (v1.8.0): the URL on GitHub, from a project that has never
       seen the plugin, and updating a `#upm` install from the Package Manager.
 
 Cost, decided for now: `upm` lives in this repository, so every clone and every plain `git fetch`
@@ -165,9 +165,10 @@ the release, the zip unpacked by Unity's Mono, a config written and read back. W
       `~/.cline/data/settings/cline_mcp_settings.json`. Neither client has started the server yet.
 - [ ] **macOS and Linux paths** of `ServerInstall` and the npm launcher (folders, `chmod`, the
       Rosetta x64 build on Apple Silicon): written, never run there.
-- [ ] **Publish the launchers with v1.7.0, before the README reaches `main`**: `npm publish` from
-      `packages/npm`, `dotnet pack Server` + `dotnet nuget push`. Until then the README's
-      `npx -y aker-mcp@latest setup` and `dotnet tool install -g AkerMcp.Server` answer 404.
+- [ ] **Publish the launchers with each release, before its README reaches `main`**: `npm publish`
+      from `packages/npm`, `dotnet pack Server` + `dotnet nuget push`. npm has `aker-mcp` 1.7.0;
+      NuGet has never had `AkerMcp.Server`, so the README's `dotnet tool install -g AkerMcp.Server`
+      answers 404 until 1.8.0 is pushed.
 
 Not built:
 
