@@ -92,6 +92,12 @@ $strideWin = Get-Content "$repoRoot\plugins\stride\StrideConnectWindow.cs" -Raw
 if ($strideWin -notmatch "PluginVersion\s*=\s*`"$([regex]::Escape($bare))`"") {
     throw "plugins/stride/StrideConnectWindow.cs does not declare PluginVersion = `"$bare`"."
 }
+# Blender shows the addon's version from bl_info, a tuple: (1, 7, 0) for 1.7.0.
+$blenderInit = Get-Content "$repoRoot\plugs\blender\akermcp_blender\__init__.py" -Raw
+$blenderTuple = (($bare -replace '-.*$', '') -split '\.') -join ', '
+if ($blenderInit -notmatch "`"version`":\s*\($([regex]::Escape($blenderTuple))\)") {
+    throw "plugs/blender/akermcp_blender/__init__.py does not declare bl_info `"version`": ($blenderTuple)."
+}
 
 $branch = git rev-parse --abbrev-ref HEAD
 if ($branch -ne "main") {

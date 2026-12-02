@@ -40,6 +40,14 @@ jobs:
       - name: Build
         run: dotnet build AkerMcp.sln -c Release --nologo
 
+      # A package with a known vulnerability, ours or one it pulls in, fails the build: the image codecs parse images
+      # that come from outside (a sprite, a capture), and a hole in them is one in the server.
+      - name: Vulnerable packages
+        shell: bash
+        run: |
+          dotnet list AkerMcp.sln package --vulnerable --include-transitive 2>&1 | tee vulnerable.txt
+          if grep -q "has the following vulnerable packages" vulnerable.txt; then exit 1; fi
+
       - name: Loopback suite
         run: dotnet run --project tests/AkerMcp.Loopback -c Release --no-build
 

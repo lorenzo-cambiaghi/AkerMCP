@@ -18,7 +18,9 @@ The plug is the only part written per engine, in the engine's own language. This
 > ([`plugs/three`](../plugs/three/README.md), with `aker-mcp three` below), run end to end in a headless Chrome; the
 > second is C++ ([`plugs/cpp`](../plugs/cpp/README.md)), run end to end with a small engine of its own; the third is
 > Blender ([`plugs/blender`](../plugs/blender/README.md)), run end to end in Blender 4.5 with and without its window; the
-> fourth is Unreal Editor ([`plugs/unreal`](../plugs/unreal/README.md)). All of it has only run on Windows.
+> fourth is Unreal Editor ([`plugs/unreal`](../plugs/unreal/README.md)), run end to end in Unreal Editor 5.8 with a probe
+> project of its own. Blender and Unreal share a Python core, whose checks run in plain CPython
+> (`plugs/python/test`). All of it has only run on Windows.
 
 ## Running it
 
@@ -248,7 +250,9 @@ is one transaction of the editor's undo. Requests run on the game thread from a 
 which the editor writes a frame later, is answered when it is there.
 
 The Blender addon and the Unreal plug share their Python core (`plugs/python/akermcp_core`: the WebSocket, the protocol
-and its main-thread pump, execute and evaluate), each carrying a copy so that it installs as one folder.
+and its main-thread pump, execute and evaluate), each carrying a copy so that it installs as one folder;
+`tools/sync-python-core.mjs --check` keeps the copies in step, and its checks run without an editor:
+`python -m unittest discover -s plugs/python/test`.
 
 ## Not bridged yet
 

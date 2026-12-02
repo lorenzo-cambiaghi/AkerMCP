@@ -103,15 +103,19 @@ zip -r "$BUILD_DIR/AkerMcp.Stride-source.zip" \
 
 echo "  - Windows (win-x64)"
 dotnet publish Server/AkerMcp.Server.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -o "$BUILD_DIR/Server-win-x64" --nologo > /dev/null
-(cd "$BUILD_DIR/Server-win-x64" && tar -czf "$BUILD_DIR/AkerMcp.Server-win-x64.tar.gz" .)
+# A zip, as publish-release.ps1 uploads and the plugins' Connect downloads (a .tar.gz was neither).
+rm -f "$BUILD_DIR/AkerMcp.Server-win-x64.zip"
+(cd "$BUILD_DIR/Server-win-x64" && zip -qr "$BUILD_DIR/AkerMcp.Server-win-x64.zip" .)
 
 echo "  - macOS (osx-x64)"
 dotnet publish Server/AkerMcp.Server.csproj -c Release -r osx-x64 --self-contained true -p:PublishSingleFile=true -o "$BUILD_DIR/Server-osx-x64" --nologo > /dev/null
-(cd "$BUILD_DIR/Server-osx-x64" && tar -czf "$BUILD_DIR/AkerMcp.Server-osx-x64.tar.gz" .)
+rm -f "$BUILD_DIR/AkerMcp.Server-osx-x64.zip"
+(cd "$BUILD_DIR/Server-osx-x64" && zip -qr "$BUILD_DIR/AkerMcp.Server-osx-x64.zip" .)
 
 echo "  - Linux (linux-x64)"
 dotnet publish Server/AkerMcp.Server.csproj -c Release -r linux-x64 --self-contained true -p:PublishSingleFile=true -o "$BUILD_DIR/Server-linux-x64" --nologo > /dev/null
-(cd "$BUILD_DIR/Server-linux-x64" && tar -czf "$BUILD_DIR/AkerMcp.Server-linux-x64.tar.gz" .)
+rm -f "$BUILD_DIR/AkerMcp.Server-linux-x64.zip"
+(cd "$BUILD_DIR/Server-linux-x64" && zip -qr "$BUILD_DIR/AkerMcp.Server-linux-x64.zip" .)
 
 # Clean up intermediate folders
 rm -rf "$BUILD_DIR/Server-win-x64"
@@ -124,7 +128,7 @@ echo "All packages have been created in the Build/ directory:"
 echo "  - Build/AkerMCP.unitypackage"
 echo "  - Build/AkerMcp.Godot-addon.zip"
 echo "  - Build/AkerMcp.Stride-source.zip"
-echo "  - Build/AkerMcp.Server-win-x64.tar.gz"
-echo "  - Build/AkerMcp.Server-osx-x64.tar.gz"
-echo "  - Build/AkerMcp.Server-linux-x64.tar.gz"
+echo "  - Build/AkerMcp.Server-win-x64.zip"
+echo "  - Build/AkerMcp.Server-osx-x64.zip"
+echo "  - Build/AkerMcp.Server-linux-x64.zip"
 echo "You can upload these files to GitHub Releases."

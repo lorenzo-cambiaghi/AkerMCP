@@ -153,7 +153,7 @@ namespace AkerMcp.Server
             ["new_scene"] =
                 "Create a fresh scene; two_d=true (default) sets up a 2D camera. save_path (an engine " +
                 "asset path such as 'Assets/Scenes/Flappy.unity' or 'res://scenes/flappy.tscn') saves " +
-                "it. Reports NOT_SUPPORTED on engines without it (Stride).",
+                "it. Reports NOT_SUPPORTED on engines without it.",
 
             ["open_scene"] =
                 "Open a scene by its engine asset path ('Assets/Scenes/Main.unity', 'res://scenes/main.tscn').",
@@ -164,9 +164,9 @@ namespace AkerMcp.Server
             // ---- runtime loop and verification ---------------------------------
             ["enter_play"] =
                 "Run the project: play mode in a game engine, the timeline in an animation editor. " +
-                "Waits through Unity's domain reload and reports the settled state. Godot runs the game " +
-                "in its own window: screenshot it with capture_window. The loop: enter_play, send_input, " +
-                "capture_sequence or sample_state, exit_play.",
+                "Waits through Unity's domain reload and reports the settled state. Godot and Stride run " +
+                "the game in its own window. The loop: enter_play, send_input, capture_sequence or " +
+                "sample_state, exit_play.",
 
             ["exit_play"] =
                 "Stop play and return to edit mode. Do it when verification is done.",
@@ -174,7 +174,7 @@ namespace AkerMcp.Server
             ["get_play_state"] =
                 "Playing or paused, time, clip duration, frame counter and fps. Read it twice: a frozen " +
                 "game keeps isPlaying true with a stale frameCount. windowTitle names a separate game " +
-                "window (Godot), which send_input and capture_sequence then target.",
+                "window, which send_input and capture_sequence then target.",
 
             ["set_play_pause"] =
                 "Pause (true) or resume (false) play. Pause before play_step.",

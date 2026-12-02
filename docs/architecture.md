@@ -114,8 +114,8 @@ JSON examples:
                              │ JSON-RPC 2.0 / stdio
                   ┌──────────▼───────────┐
                   │    AkerMCP Server    │   .NET 8 console process
-                  │   20+ MCP tools      │
-                  │    5 MCP resources   │
+                  │   44 MCP tools       │
+                  │    6 MCP resources   │
                   └──────────┬───────────┘
                              │ Named Pipe + MessagePack
                   ┌──────────▼───────────┐

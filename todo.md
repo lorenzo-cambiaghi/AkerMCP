@@ -255,7 +255,7 @@ as "1,5" and dropped every request holding a fraction.
 
 ### Blender (`plugs/blender`)
 
-Seen working on Windows with Blender 4.5.2, by `plugs/blender/test/e2e.mjs` (18 checks), in the background (`blender -b`,
+Seen working on Windows with Blender 4.5.2, by `plugs/blender/test/e2e.mjs` (21 checks, 22 with `--gui`), in the background (`blender -b`,
 the test script's loop as the engine's frame) and with its window (`--gui`: the addon registered, its timer running the
 plug, the viewport captured): inspect with the modifiers, the material's Principled inputs and the methods; set_property
 on a vector, a component through an alias and a colour keeping its alpha; Blender's own refusal of a bad enum;
@@ -275,7 +275,7 @@ stderr tee, the frame put back on exit, the camera in place of a viewport there 
 
 ### Unreal Editor (`plugs/unreal`)
 
-Seen working with Unreal Engine 5.8 on Windows, by `plugs/unreal/test/e2e.mjs` (21 checks): a probe project made in a
+Seen working with Unreal Engine 5.8 on Windows, by `plugs/unreal/test/e2e.mjs` (25 checks): a probe project made in a
 temporary folder (the Python plugin on, the basic template level, the plug in `Content/Python`, connected from
 `init_unreal.py`), the editor driven through the server. Create and query by label and by class; inspect with the mesh
 component's own properties first; the location whole and by member, a rotator by one member, a component struct's
@@ -328,7 +328,9 @@ out its timeout (a plug_tests check sends 1001 requests to an engine that never 
 line). On the bridge, a link whose target does not exist yet passed the assets' check, which asked Exists first:
 Windows answers Exists for the link itself, so it held there, but Linux and macOS follow the link, and the write would
 have created its target outside the project. LinkTarget is asked now; the check with a dangling link cannot fail on
-Windows even sabotaged, and a file link cannot be made here at all (no privilege): Linux CI is where both run.
+Windows even sabotaged, and a file link cannot be made here at all (no privilege). They were said to run on Linux CI:
+they do not, the Linux job builds the server and starts the launcher, and the loopback suite runs on Windows only
+(see "Loopback on Linux and macOS" below).
 
 A 101 whose headers never end cannot be seen on this machine: its web filters (an antivirus's, a VPN's) hold back an
 HTTP answer that never ends, even on loopback, and the client gets nothing at all. The check asks only that no
@@ -398,10 +400,36 @@ window, and with the game left running.
       (ended with its tree after five seconds), nor one whose build fails.
 - **AkerMCP > AI clients**, an entry added to Game Studio's menu bar (the window's first `Menu`, found in its visual
   tree: Game Studio has no menu API for a plugin), opens a WPF window drawing `ConnectPanel`. The e2e opens it from the
-  entry and presses Codex's Connect and Disconnect with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders (9 checks
-  in all); seen failing with no menu entry, the button unwired and the rows not redrawn.
+  entry and presses Codex's Connect and Disconnect with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders, then Stop
+  with a game running (10 checks in all); seen failing with no menu entry, the button unwired and the rows not redrawn.
 - [ ] **The window by eye and by hand**, in Game Studio's dark theme: built in code and pressed through `execute`, never
       looked at or clicked. The download path of Connect was not run here either.
+
+## A third outside review (December 2026)
+
+Another pass by the same reviewer (Gemini, through Antigravity), of `4ce1dde..762e0e9`: 34 defects and some small things.
+Each was checked against the code first; the fixes went in by area (`06e5196` images, `e215183` the Python core,
+`846abef` Blender, `faa3b41` Unreal, `d98f94c` the shared plugin code, `6e10684` Stride, `f6f168f` Godot, then CI
+and docs), each with a check seen failing with its fix sabotaged unless said here.
+
+- **The Python core** (`plugs/python/akermcp_core`) has checks of its own now, in plain CPython with no editor
+  (`plugs/python/test`, 19), which CI runs on the three platforms: an answer sent only on the connection its request
+  came on, a script's timeout that its own `except Exception` cannot swallow, NaN in an answer, a close not held by a
+  send, a refusal's reason without Content-Length, a Deferred's cleanup.
+- **Not a defect**: an undo of an Unreal actor's move was said to need its root component's `modify()`. With only the
+  actor's, one undo puts it back (seen with the root's taken out); the check stays.
+- **Not seen failing**, as nothing in the e2e can cause them: Godot's late screenshot answer, a bridge uninstalled
+  mid-run, the dock freed during a download; Stride's second enter_play during a build (it needs two AI clients on one
+  editor); Unreal's screenshot folder when the editor refuses the screenshot or it never comes (the core's cleanup
+  that removes it is checked).
+- CI also fails on a NuGet package with a known vulnerability, and every Python file of the plugs is compiled.
+  `publish-release.ps1` checks Blender's `bl_info` version; `build-package.sh` zips the servers, as the release and
+  Connect expect (it made .tar.gz).
+
+- [ ] **Loopback on Linux and macOS.** The suite runs on Windows only; the Linux job builds the server and starts the
+      launcher. The checks that matter most there were never run: the bridge's assets refusing a dangling link (Linux and
+      macOS follow it, Windows does not), and a file link at all (no privilege to make one here). Some checks may be
+      Windows-bound (the pipes are Unix sockets there): to be tried, then the suite added to the Linux and macOS jobs.
 
 ## After the November 2026 review: not built, and why
 
@@ -423,7 +451,7 @@ window, and with the game left running.
   carries no licence file), pure managed; the sprites' drawing and the captures' resize are the server's own
   (`Raster.cs`: anti-aliased scanline fill, even-odd for shapes and non-zero for a stroke's pieces, miter joins with
   a bevel past 4, linear gradients, area averaging). Only PNG and JPEG are decoded, checked by their signature, and
-  a capture over 16384 on a side is refused from its header. A 4K capture normalises in about 350 ms.
+  a capture over 16384 on a side or 40 million pixels is refused from its header. A 4K capture normalises in about 350 ms.
   The rewrite found that ImageSharp's `EllipsePolygon(x, y, width, height)` takes diameters, and the old code gave
   it radii: every `ellipse` and `circle` of `create_sprite` was drawn at half the size its spec asked for.
 - **A tool's description, hints and profile stay in three tables** (`ToolDocs`, `ToolAnnotationTable`,
