@@ -201,9 +201,7 @@ null when the hello gave no `project` and `assets`.
 
 ### Timeouts
 
-The bridge waits 10 s for a scene or node call, 20 s for a capture, a play call, input or an import, and
-`timeoutMs` plus 5 s for `execute` and `evaluate`. A plug that needs to run on its engine's own thread (a
-render loop, Blender's main thread) queues the call there and answers when it has run.
+The bridge waits 10 s for a scene or node call, 20 s for a capture, a play call, input or an import (`play.step` adds 100 ms per frame, up to 600 frames / 80 s), and `timeoutMs` plus 5 s for `execute` and `evaluate`. A plug that needs to run on its engine's own thread (a render loop, Blender's main thread) queues the call there and answers when it has run.
 
 ## three.js: `aker-mcp three <url>`
 

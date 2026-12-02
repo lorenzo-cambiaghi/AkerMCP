@@ -1,6 +1,6 @@
 # aker-mcp
 
-Launcher for **[AkerMCP](https://github.com/lorenzo-cambiaghi/AkerMCP)**, the live MCP server for **Unity**, **Godot 4** and **Stride Game Studio**: it gives Claude Code, Claude Desktop, Codex, Cursor, Windsurf, Copilot, Cline and Antigravity live scene inspection and editing, Roslyn C# execution, viewport screenshots, automated playtesting and placeholder sprite and audio generation, all running on your machine.
+Launcher for **[AkerMCP](https://github.com/lorenzo-cambiaghi/AkerMCP)**, the live MCP server for **Unity**, **Godot 4**, **Stride Game Studio** and bridged engines via `aker-mcp remote` / `aker-mcp three` (**Unreal Editor**, **three.js**, **Blender**, **C++**): it gives Claude Code, Claude Desktop, Codex, Cursor, Windsurf, Copilot, Cline and Antigravity live scene inspection and editing, live script execution, viewport screenshots, automated playtesting and placeholder sprite and audio generation, all running on your machine.
 
 ## Connect your AI clients
 
@@ -31,7 +31,7 @@ On Windows the entry is `"command": "cmd"` with `"args": ["/c", "npx", "-y", "ak
 
 ## What it does
 
-On first use it downloads the standalone `AkerMcp.Server` of its own version from the [GitHub release](https://github.com/lorenzo-cambiaghi/AkerMCP/releases) (about 30 MB) into a per-user folder, the same one the Unity plugin uses (`%LOCALAPPDATA%\AkerMcp\server`, `~/Library/Application Support/AkerMcp/server`, `~/.local/share/AkerMcp/server`), and runs it on stdio. With `@latest` it follows new releases: when one lands, the next start runs the server already on disk and downloads the new one in the background for the start after. `npx -y aker-mcp@latest update` downloads it right away.
+On first use it downloads the standalone `AkerMcp.Server` of its own version from the [GitHub release](https://github.com/lorenzo-cambiaghi/AkerMCP/releases) (about 30 MB) into a per-user folder, the same one the editor plugins use (`%LOCALAPPDATA%\AkerMcp\server`, `~/Library/Application Support/AkerMcp/server`, `~/.local/share/AkerMcp/server`), and runs it on stdio. With `@latest` it follows new releases: when one lands, the next start runs the server already on disk and downloads the new one in the background for the start after. `npx -y aker-mcp@latest update` downloads it right away.
 
 `AKER_MCP_HOME` moves the folder; `AKER_MCP_BINARY` runs a server binary of your own. Nothing is ever written to stdout but MCP itself.
 

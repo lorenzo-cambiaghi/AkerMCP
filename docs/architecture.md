@@ -13,7 +13,7 @@ AI: "Set the player's position to (10, 0, 5)"
 
 ### What it does that the others do not
 
-The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here one tool set covers Unity, Godot and Stride from a shared core, so what you learn driving Unity works unchanged in the other two, and Stride Game Studio is supported at all.
+The other MCP servers for game engines are tied to one engine each: unity-mcp and Unity-MCP to Unity, godot-mcp to Godot. Here one tool set covers Unity, Godot and Stride from a shared C# core, and extends to Unreal Editor, three.js, Blender and C++ engines through `aker-mcp remote` ([remote.md](remote.md)), so what you learn driving one engine works unchanged in the rest.
 
 `execute` hoists `using` lines and type declarations, so a MonoBehaviour can be written, compiled and attached in one call instead of three. `playtest` drives input and evaluates C# assertions at exact moments on the timeline, all inside one call, which is the only way to catch a transient as short as the top of a jump arc: separate tool calls arrive whenever the round trip lets them, and by then the frame is gone.
 
@@ -149,7 +149,9 @@ AkerMCP/
 │   ├── Protocol/                        JSON-RPC and MCP message models
 │   ├── Abstraction/                     Engine-agnostic interfaces
 │   ├── Reflection/                      PropertyPathResolver, inspector, cache
+│   ├── Scripting/                       What the three C# executors share: `using`/type hoisting, the output format
 │   ├── Serialization/                   GenericSerializer, TypeRegistry
+│   ├── Setup/                           ConnectPanel, AiClientCatalog, McpConfigPatcher, ServerInstall
 │   └── Ipc/                             Named pipe channel, binary framing
 ├── Server/                              AkerMcp.Server (net8.0 console app)
 │   ├── McpServer.cs                     JSON-RPC dispatcher, MCP lifecycle
@@ -165,70 +167,60 @@ AkerMCP/
 │   ├── ImageProcessor.cs                Resize + JPEG normalization (StbImageSharp/StbImageWriteSharp codecs)
 │   ├── SpriteRasterizer.cs              shape-spec → RGBA PNG for create_sprite, drawn by Raster.cs
 │   ├── Raster.cs                        the server's own anti-aliased fill, strokes, gradients, area resize; PNG/JPEG I/O
-│   └── Platform/                        OS-level window capture
+│   ├── SoundSynthesizer.cs              sfxr voice (create_sound)
+│   ├── MusicSequencer.cs, SoundFont*.cs chiptune score, or General MIDI instruments through MeltySynth (create_music)
+│   ├── Remote/                          `aker-mcp remote` bridge and `aker-mcp three` (CDP launcher)
+│   ├── Setup/                           `setup`, `doctor`, `cleanup` CLI commands
+│   └── Platform/                        OS-level window capture & input injection (Windows / macOS)
 │       ├── IPlatformScreenCapture.cs    Common interface
 │       ├── PlatformScreenCapture.cs     Runtime OS-based factory
-│       ├── Windows/
-│       │   └── WindowsScreenCapture.cs  Win32 PrintWindow + GDI+
-│       └── Mac/
-│           └── MacScreenCapture.cs      Quartz CGWindowListCreateImage + ImageIO P/Invoke
+│       ├── Windows/                     Win32 PrintWindow + GDI+ + SendInput
+│       └── Mac/                         Quartz CGWindowListCreateImage + CGEvent P/Invoke
 ├── Client/                              AkerMcp.Client (netstandard2.1)
-│   ├── EnginePluginBase.cs             Abstract base for adapters
-│   ├── IpcRequestHandler.cs            Request routing: consent, dispatch, cancel, activity log
-│   ├── IpcRequestHandler.<Domain>.cs   per domain (Scene, Editor, Screenshot, Authoring, Project, Build, Play)
-│   ├── PluginDiscovery.cs              Lock-file based auto-discovery
-│   ├── MainThreadDispatcherBase.cs     Thread-safe queue with TCS pattern
-│   └── ClientConfiguration.cs          Client-side settings
-├── plugins/                            Canonical engine adapters (the shippable plugins)
-│   ├── unity/                          Unity adapter (→ Assets/AkerMcp in-project)
+│   ├── EnginePluginBase.cs              Abstract base for adapters
+│   ├── IpcRequestHandler.cs             Request routing: consent, dispatch, cancel, activity log
+│   ├── IpcRequestHandler.<Domain>.cs    per domain (Scene, Editor, Screenshot, Authoring, Project, Build, Play)
+│   ├── PluginDiscovery.cs               Lock-file based auto-discovery
+│   ├── MainThreadDispatcherBase.cs      Thread-safe queue with TCS pattern
+│   ├── BuildOutput.cs                   MSBuild output parser
+│   └── ClientConfiguration.cs           Client-side settings
+├── plugins/                             Canonical engine adapters (the shippable plugins)
+│   ├── unity/                           Unity adapter (→ Assets/AkerMcp in-project)
 │   │   ├── UnitySceneGraph.cs           Scene traversal and node creation
 │   │   ├── UnitySceneNode.cs            Reflection wrapper for GameObjects
 │   │   ├── UnityTypeRegistration.cs     MessagePack types and aliases
-│   │   └── Editor/                      Editor-only tooling
-│   │       ├── DynamicEvaluatorV2.cs    Roslyn-powered C# execution engine
-│   │       ├── McpEditorWindow.cs       Unity Editor UI for MCP server
-│   │       ├── UnityCompilationSupport.cs Script compilation tools
-│   │       ├── UnityEditorContext.cs    Active selection and console logs
-│   │       ├── UnityMainThreadDispatcher.cs Unity main thread marshalling
-│   │       ├── UnityScreenCapture.cs    Game/Scene view render-buffer capture
-│   │       └── UnityMcpPlugin.cs        Plugin entry point
-│   ├── godot/                          Godot 4.x (.NET) adapter (→ addons/aker_mcp in-project)
-│       ├── AkerMcpEditorPlugin.cs       [Tool] EditorPlugin entry + main-thread pump
-│       ├── GodotMcpPlugin.cs            EnginePluginBase subclass
-│       ├── GodotSceneGraph.cs           Edited-scene traversal and node creation
-│       ├── GodotSceneNode.cs            Reflection wrapper for Nodes (no components)
-│       ├── GodotCapabilities.cs         Type resolution and engine metadata
-│       ├── GodotTypeRegistration.cs     Vector/Color/Rect2/Aabb converters
-│       ├── GodotMainThreadDispatcher.cs Queue drained by EditorPlugin._Process
-│       ├── GodotEditorContext.cs        Selection, scene I/O, log buffer
-│       ├── GodotCompilationSupport.cs   `dotnet build` + MSBuild diagnostics
-│       ├── GodotScreenCapture.cs        Editor viewport capture
-│       └── GodotCodeExecutor.cs         Roslyn-powered C# execution engine
-│   └── stride/                         Stride (Game Studio) adapter (.csproj + sources)
-│       ├── StrideMcpPlugin.cs           AssetsPlugin entry (Game Studio hook)
-│       ├── StrideBootstrap.cs           Idempotent Register(), shared by both loaders
-│       ├── StrideEnginePlugin.cs        EnginePluginBase (composed; hosts the IPC server)
-│       ├── StrideSceneGraph.cs          Live edited-scene traversal
-│       ├── StrideSceneNode.cs           Reflection wrapper for Entities + components
-│       ├── StrideSceneBridge.cs         Quantum writes (undo) + editor-game access
-│       ├── StrideCapabilities.cs        Type resolution and engine metadata
-│       ├── StrideMainThreadDispatcher.cs WPF Dispatcher marshalling
-│       ├── StrideEditorContext.cs       Selection + GlobalLogger console capture
-│       ├── StrideCompilationSupport.cs  `dotnet build` + MSBuild diagnostics
-│       ├── StrideScreenCapture.cs       Scene-view back-buffer capture (Texture.Save)
-│       ├── StrideBuildManager.cs        Platform/build (executable projects)
-│       ├── StrideProcessRunner.cs       `dotnet build` runner (timeout, tree kill) + MSBuild diagnostic parser
-│       ├── StrideUiWait.cs              Awaiting editor tasks on the WPF thread without freezing it
-│       ├── StrideDiag.cs                Size-capped %TEMP%\akermcp-stride.log
-│       └── StrideCodeExecutor.cs        Roslyn-powered C# execution engine
-│   ├── stride-startuphook/             DOTNET_STARTUP_HOOKS bootstrap (binary-install path)
+│   │   └── Editor/                      Editor-only tooling (Roslyn executor, ConnectPanel UI, capture, play, builds, undo, consent)
+│   ├── godot/                           Godot 4.x (.NET) adapter (→ addons/aker_mcp in-project)
+│   │   ├── AkerMcpEditorPlugin.cs       [Tool] EditorPlugin entry + main-thread pump
+│   │   ├── AkerMcpDock.cs               AkerMCP bottom panel / EditorDock (draws ConnectPanel)
+│   │   ├── GodotDebuggerBridge.cs       Running-game pause, step, screenshot (4.5+) and `[game]` console
+│   │   ├── GodotEditorLogger.cs         Editor console capture via OS.AddLogger (4.5+)
+│   │   ├── GodotMcpPlugin.cs            EnginePluginBase subclass
+│   │   └── Godot*.cs                    Scene graph, Roslyn executor, viewport capture, play, builds, authoring, undo
+│   ├── stride/                          Stride (Game Studio) adapter (.csproj + sources)
+│   │   ├── StrideMcpPlugin.cs           AssetsPlugin entry (Game Studio hook)
+│   │   ├── StrideConnectWindow.cs       AkerMCP > AI clients WPF window (draws ConnectPanel)
+│   │   ├── StrideEnginePlugin.cs        EnginePluginBase (composed; hosts the IPC server)
+│   │   ├── StridePlayModeController.cs  Builds and launches the Windows game process (enter_play/exit_play)
+│   │   └── Stride*.cs                   Scene graph, Quantum writes, Roslyn executor, capture, builds, authoring
+│   ├── stride-startuphook/              DOTNET_STARTUP_HOOKS bootstrap (binary-install path)
 │   │   └── StartupHook.cs               Registers the adapter once Game Studio loads
-│   └── stride-launcher/                Per-launch wrapper (sets the hook for the GS child only)
+│   └── stride-launcher/                 Per-launch wrapper (sets the hook for the GS child only)
 │       └── Program.cs                   Starts ../Stride.GameStudio.exe with the hook injected
-├── samples/                            Minimal harness projects (open in the editor)
-│   ├── unity/                          Unity project; Assets/AkerMcp → junction to plugins/unity
-│   └── godot/                          Godot project; addons/aker_mcp → junction to plugins/godot
-└── setup-samples.bat / .sh             Recreates the sample junctions after a clone
+├── plugs/                               Plugs for engines bridged by `aker-mcp remote`
+│   ├── three/                           three.js plug (`aker-mcp-three` + embedded in `aker-mcp three`)
+│   ├── cpp/                             Single-header C++17 plug (`akermcp_plug.hpp`) + example & tests
+│   ├── python/akermcp_core/             Shared pure-Python core (WebSocket, JSON-RPC pump, execute/evaluate) + unit tests
+│   ├── blender/                         Blender 4.2+ addon (`akermcp_blender`) + e2e
+│   └── unreal/                          Unreal Engine 5 Python plug (`akermcp_unreal`) + e2e
+├── packages/npm/                        `aker-mcp` npm launcher package
+├── tests/                               The loopback suite (`AkerMcp.Loopback`, run by CI) + Godot and Stride end-to-end runs
+├── tools/                               Audio sample generator, UI probe, doc-link & Python core sync checks
+├── samples/                             Minimal harness projects (open in the editor)
+│   ├── unity/                           Unity project; Assets/AkerMcp → junction to plugins/unity
+│   ├── godot/                           Godot project; addons/aker_mcp → junction to plugins/godot
+│   └── threejs/                         Vite three.js sample app
+└── setup-samples.bat / .sh              Recreates the sample junctions after a clone
 ```
 
 > The plugins under `plugins/` are the canonical, shippable source. The `samples/` projects are thin shells that link the plugin in via a directory junction (created by `setup-samples`), so there is a **single copy** of each adapter; the editor edits it in place. The junctions are gitignored; run `setup-samples` once after cloning.
@@ -274,11 +266,16 @@ public class MyEnginePlugin : EnginePluginBase
 | `IEditorContext` | Selection, scene management, console logs | No |
 | `IAssetManager` | Asset search, load, save, delete | No |
 | `ICompilationSupport` | Script recompilation, error retrieval | No |
-| `IScreenCapture` | Engine-internal render-buffer capture (Game/Scene view) | No; falls back to OS-level capture on Windows (`PrintWindow`) and macOS (Quartz). On Linux, this interface is required |
+| `ICodeExecutor` | Dynamic C# code execution (`execute`) | No; `execute` answers that the engine has none |
+| `IExpressionEvaluator` | Evaluate the probes of `sample_state`, `assert_state` and `playtest` in the engine's own language | Only next to an executor whose language is not C#; on a C# engine the server wraps the probes into one `execute` script |
+| `IBuildManager` / `IAsyncBuildManager` | Platform list, build/player settings, target switch, player builds (`IAsyncBuildManager` runs external builds off the main thread with cancellation) | No; build tools report NOT_SUPPORTED if absent |
+| `IAssetSearch` | Project asset search by name and type (`search_assets`) | No; `search_assets` reports NOT_SUPPORTED if absent |
+| `IScreenCapture` / `IAsyncScreenCapture` | Engine-internal render-buffer capture (Game/Scene view); `IAsyncScreenCapture` asks an out-of-process game off the main thread (Godot 4.5+) | No; falls back to OS-level capture on Windows (`PrintWindow`) and macOS (Quartz). On Linux, this interface is required |
+| `IViewFraming` | Temporarily frame an object in the Scene view for `take_screenshot` `focus_object` | No; `focus_object` reports NOT_SUPPORTED if absent |
 | `ISpriteImporter` | Import a PNG rasterized by AkerMCP as a 2D sprite, optionally placing it in the scene (powers `create_sprite`) | No; `create_sprite` reports it as unavailable if absent |
 | `ISoundImporter` | Import a WAV synthesized by AkerMCP as an audio clip, optionally placing a source in the scene (powers `create_sound` and `create_music`) | No; `create_sound` reports NOT_SUPPORTED if absent |
 | `ISceneManager` | Create / open / save scenes (powers `new_scene`/`open_scene`/`save_scene`) | No; the scene tools report it as unavailable if absent |
-| `IPlayModeController` | Start/stop play, pause/step, read play state (powers `enter_play`/`exit_play`/`set_play_pause`/`play_step`/`get_play_state`) | No; the play tools report NOT_SUPPORTED if absent |
+| `IPlayModeController` / `IAsyncPlayModeController` | Start/stop play, pause/step, read play state (`IAsyncPlayModeController` pauses/steps an out-of-process game off the main thread) | No; the play tools report NOT_SUPPORTED if absent |
 | `IInputSimulator` | Inject synthetic input in-process (powers `send_input`) | No; `send_input` falls back to OS-level window injection if absent |
 | `IAgentConsent` | Whether the user currently allows the agent to act, and why not | No; without it no policy governs the session and the engine is asked once per connection, then never again |
 

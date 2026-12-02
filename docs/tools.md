@@ -43,7 +43,7 @@ Every tool carries the four MCP hints (read-only, destructive, idempotent, open-
 | `save_scene` | standard | Save the edited scene in place or to a path |
 | `create_sprite` | full | Author a flat, geometric shape-spec; AkerMCP rasterises it locally to a PNG and imports it as a sprite on any engine |
 | `create_sound` | full | Synthesise a short sfxr-style sound and import it as an audio clip ([samples](https://lorenzo-cambiaghi.github.io/AkerMCP/audio-samples.html)) |
-| `create_music` | full | Sequence a chiptune loop over the same voice and import it as an audio clip |
+| `create_music` | full | Sequence a chiptune loop over the same voice — or sampled General MIDI instruments via `"engine": "soundfont"` (MIT FluidR3, MeltySynth) — and import it as an audio clip |
 | `add_primitive` | full | Write a vetted gameplay script (2D platformer controller, auto-runner, camera follow, kill zone, score overlay) |
 
 > **Engine support:** `create_sprite` imports + places a sprite on **Unity** and **Godot**; on **Stride** it creates a sprite sheet asset (`.sdsheet`, honouring pixels-per-unit and pivot) in the package and, when you pass `scene_path` or `position`, adds an entity with a `SpriteComponent` to the open scene through its undoable hierarchy, so it is saved with the scene. `create_sound` and `create_music` work on **Unity** and **Godot**; on **Stride** they create a sound asset (`.sdsnd` over the WAV) and, with `scene_path` or `position`, an entity with an `AudioEmitterComponent` through the undoable hierarchy. An emitter plays only mono sounds, heard from where it is, so a placed sound is spatialized; without a place the sound is not placed and stays stereo, the way Stride plays music and interface sounds (`Content.Load<Sound>(url).CreateInstance()`), and one longer than 10 s streams from disk. Stride keeps volume, looping and playing on the run-time instance, so the result gives the script line that sets them; autoplay is that line. `add_primitive` has a variant of every primitive for each engine (Godot's and Stride's compile against the engine and have not yet been run in its editor); on Stride it needs `path`, a file inside the game's own code project. `new_scene`/`open_scene`/`save_scene` work on **Unity** and **Godot** (file-on-disk scenes) and on **Stride** (package-managed `SceneAsset` via the editor). `write_script` works on all three. *(Stride's scene creation is verified live in Game Studio; its sprite-sheet import and placement are build-verified only so far, and so is its sound import: the asset and the emitter were built against Game Studio's assemblies outside the editor.)*
@@ -120,7 +120,7 @@ So: `add_primitive` for the piece every 2D prototype needs and nobody wants rewr
 | `focus_window` | standard | Bring a window to the foreground, restoring it if minimised |
 | `ui_action` | full | Click, drag, scroll and type in a window, in the pixels of the screenshot it returns |
 
-The first three are how the model recovers from a modal dialog that blocks the editor's main thread, and how it screenshots a Godot game that runs in its own window.
+The first three are how the model recovers from a modal dialog that blocks the editor's main thread, and how it screenshots a separate game window when the engine cannot capture it directly (Godot 4.4, Stride).
 
 #### `ui_action`: driving an interface the way a person would
 
@@ -260,7 +260,7 @@ On macOS 10.15+, capturing windows from another process requires **Screen Record
 
 ### Dynamic Code Execution (`execute`)
 
-The `execute` tool runs arbitrary C# code inside the live editor, **Unity, Godot or Stride**, using Roslyn. This is the most powerful tool: it can do anything that engine's editor API allows, with no fixed tool surface.
+The `execute` tool runs arbitrary C# code inside the live editor, **Unity, Godot or Stride**, using Roslyn (an engine bridged by `aker-mcp remote` runs its own language — JavaScript or Python — instead; see [remote.md](remote.md)). This is the most powerful tool: it can do anything that engine's editor API allows, with no fixed tool surface.
 
 **What it enables:**
 
@@ -321,7 +321,7 @@ var types = objects
 return string.Join("\n", types);
 ```
 
-> **Note:** Each `execute` call is compiled and run independently: variables do **not** persist between calls, so every script must be self-contained. The evaluator runs on Unity's main thread with full Editor API access; `Debug.Log` output produced during the run is captured and returned in the `output` field.
+> **Note:** Each `execute` call is compiled and run independently: variables do **not** persist between calls, so every script must be self-contained. The evaluator runs on the editor's main thread with full Editor API access; `Log(...)` and console output produced during the run (e.g. `Debug.Log` in Unity) are captured and returned in the `output` field.
 
 ### How scene paths work
 

@@ -2,9 +2,9 @@
 
 The short version is in the [README](../README.md#quick-start-recommended). This page has every step, per engine and per AI client.
 
-Two steps: **(1)** install the adapter for your engine, Unity, Godot or Stride (they are peers; pick the one you use), then **(2)** [connect your AI client](#connecting-an-ai-client) to the AkerMCP server, which is identical for all of them and finds whichever engine is running.
+Two steps: **(1)** install the adapter for your engine — Unity, Godot or Stride (they are peers; pick the one you use) — then **(2)** [connect your AI client](#connecting-an-ai-client) to the AkerMCP server, which is identical for all of them and finds whichever engine is running. For engines that are not C# editors (Unreal Editor, three.js, Blender, C++), see [Engines through the bridge](remote.md).
 
-> `setup`, `doctor`, the **Connect** button in Unity and the npm and NuGet launchers came with **v1.7.0**. A v1.6.0 or older plugin: download the server and configure the client [by hand](#by-hand).
+> `setup`, `doctor`, the **Connect** button in Unity and the npm launcher came with **v1.7.0**; Godot's AkerMCP dock, Stride's **AkerMCP → AI clients** window and the Unity `#upm` git URL with **v1.8.0**. A v1.6.0 or older plugin: download the server and configure the client [by hand](#by-hand).
 
 ## Installing the plugin
 
@@ -16,7 +16,7 @@ Two steps: **(1)** install the adapter for your engine, Unity, Godot or Stride (
 2. Open your Unity project and double-click the package to import it.
    *(This package already contains all necessary C# scripts, dependencies, and Roslyn compilers).*
 3. **(Optional)** In the bundled sample project (`samples/unity`), the menu **AkerMcp → Setup Test Scene** creates a ready-to-test scene. The package itself adds no menu to your project besides **Window → AkerMcp**.
-4. Open **Window → AkerMcp**. The plugin starts by itself with the editor and after every recompile (status **Running**; **Start** if you turned that off under **Advanced**). Then click **Connect** next to your AI client: see [From the Unity editor](#from-the-unity-editor-no-terminal).
+4. Open **Window → AkerMcp**. The plugin starts by itself with the editor and after every recompile (status **Running**; **Start** if you turned that off under **Advanced**). Then click **Connect** next to your AI client: see [From the editor (no terminal)](#from-the-editor-no-terminal).
    *(The server finds the plugin through a lock file and keeps retrying in the background, so either can start first).*
 
    ![Window > AkerMcp after Connect: Claude Code connected, the other AI clients one click away](images/AkerMcpView.png)
@@ -107,7 +107,7 @@ Once a project is open, **AkerMCP > AI clients** in Game Studio's menu opens the
 
 ### 2. MCP Server Setup
 
-**Connect** in Unity and `setup` in a terminal install the server for you; this step is for configuring a client by hand.
+**Connect** in the editor (Unity, Godot or Stride) and `setup` in a terminal install the server for you; this step is for configuring a client by hand.
 
 1. Go to the [latest GitHub Release](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest).
 2. Download the standalone server for your OS (`AkerMcp.Server-win-x64.zip`, `-osx-x64.zip`, or `-linux-x64.zip`).
@@ -119,9 +119,9 @@ Once a project is open, **AkerMCP > AI clients** in Game Studio's menu opens the
 
 The AI client starts the server; it only has to know where the server is. Three ways to tell it, from no typing at all to full control. Whichever you pick, the entry is called `game-engine`.
 
-### From the Unity editor (no terminal)
+### From the editor (no terminal)
 
-**Window → AkerMcp** lists the AI clients installed on this computer: Claude Code, Claude Desktop, Codex (CLI, app and IDE extension, which share one config), Cursor, Windsurf, Google Antigravity, Cline and VS Code (**Show all clients** lists the others too). **Connect** downloads the AkerMCP server of the plugin's own version from its GitHub release (about 30 MB, once per version) into a folder of your user:
+**Window → AkerMcp** (Unity), the **AkerMCP** tab of the bottom panel (Godot) and **AkerMCP → AI clients** (Stride Game Studio) draw the same shared Connect panel (`Shared/Setup/ConnectPanel`) and list the AI clients installed on this computer: Claude Code, Claude Desktop, Codex (CLI, app and IDE extension, which share one config), Cursor, Windsurf, Google Antigravity, Cline and VS Code (**Show all clients** lists the others too). **Connect** downloads the AkerMCP server of the plugin's own version from its GitHub release (about 30 MB, once per version) into a folder of your user:
 
 | OS | Folder |
 |---|---|
@@ -162,7 +162,7 @@ AkerMcp.Server doctor         # (or npx -y aker-mcp@latest doctor, aker-mcp doct
 
 `cleanup` deletes the server versions no client uses any more; `--dry-run` shows which first. See [Updating](#updating).
 
-`setup` writes what matches how it was started: the binary copied to the per-user folder, `npx -y aker-mcp@latest`, `aker-mcp`, or, from a build of this repository, `dotnet run --project <checkout>/Server`. On Windows the npx entry is `cmd /c npx -y aker-mcp@latest`: npx is a `.cmd` script there, and a client that starts its server without a shell (Claude Code, Claude Desktop) cannot start a bare `npx`. The same backup and the same rules as the Unity window apply, since both use one implementation (`Shared/Setup`).
+`setup` writes what matches how it was started: the binary copied to the per-user folder, `npx -y aker-mcp@latest`, `aker-mcp`, or, from a build of this repository, `dotnet run --project <checkout>/Server`. On Windows the npx entry is `cmd /c npx -y aker-mcp@latest`: npx is a `.cmd` script there, and a client that starts its server without a shell (Claude Code, Claude Desktop) cannot start a bare `npx`. The same backup and the same rules as the editor Connect panels apply, since all of them use one implementation (`Shared/Setup`).
 
 | Option | |
 |---|---|
@@ -172,7 +172,7 @@ AkerMcp.Server doctor         # (or npx -y aker-mcp@latest doctor, aker-mcp doct
 | `--dry-run` | print what would change, write nothing |
 | `--uninstall` | remove the `game-engine` entry, leave the rest |
 
-The npm launcher downloads the server of its own version into the same per-user folder the Unity window uses. On the day a release lands, an AI client starting it does not wait for the download: it starts the newest server already there and fetches the new one in the background for the next start. `npx -y aker-mcp@latest update` fetches it right away. `AKER_MCP_HOME` moves the folder; `AKER_MCP_BINARY` makes the launcher run a binary of your own.
+The npm launcher downloads the server of its own version into the same per-user folder the editor Connect panels use. On the day a release lands, an AI client starting it does not wait for the download: it starts the newest server already there and fetches the new one in the background for the next start. `npx -y aker-mcp@latest update` fetches it right away. `AKER_MCP_HOME` moves the folder; `AKER_MCP_BINARY` makes the launcher run a binary of your own.
 
 ### By hand
 
@@ -186,7 +186,7 @@ claude mcp add game-engine -- /absolute/path/to/extracted/AkerMcp.Server
 claude mcp add game-engine -- npx -y aker-mcp@latest
 ```
 
-`claude mcp add` writes the entry for the current project (Claude Code's *local* scope); add `--scope user` for every project, which is what `setup` and the Unity window write.
+`claude mcp add` writes the entry for the current project (Claude Code's *local* scope); add `--scope user` for every project, which is what `setup` and the editor Connect panels write.
 
 #### Claude Desktop / Cursor / Windsurf
 
@@ -216,7 +216,7 @@ args = []
 startup_timeout_sec = 60
 ```
 
-Single quotes make a literal string, so a Windows path needs no doubled backslashes. Codex waits 10 seconds for a server to start unless `startup_timeout_sec` says otherwise; `setup` and the Unity window write 60, since the first start of a freshly downloaded server can spend longer than that in an antivirus scan. They edit only that table and leave the rest of the file as it is; a `game-engine` written as an inline table or with dotted keys is left for you to change.
+Single quotes make a literal string, so a Windows path needs no doubled backslashes. Codex waits 10 seconds for a server to start unless `startup_timeout_sec` says otherwise; `setup` and the editor Connect panels write 60, since the first start of a freshly downloaded server can spend longer than that in an antivirus scan. They edit only that table and leave the rest of the file as it is; a `game-engine` written as an inline table or with dotted keys is left for you to change.
 
 #### Cline
 
@@ -293,7 +293,7 @@ claude mcp add game-engine -- dotnet run --project /absolute/path/to/AkerMCP/Ser
 ## Updating
 
 - **Unity:** **Window → AkerMcp → Check for updates** asks GitHub for the latest release (only when you click). **Update to v…** downloads that release's `AkerMCP.unitypackage` and imports it over the installed one; Unity lists what it replaces before you confirm. Then click **Update** next to each AI client, which moves it to the server of the new version; the Console says which clients still start the old one. A plugin installed through the Package Manager is updated from there.
-- **Godot / Stride:** download the new `AkerMcp.Godot-addon.zip` (replace `addons/aker_mcp/`) or `AkerMcp.Stride-source.zip` (run `install-stride-wrapper.ps1` again), then `AkerMcp.Server setup` from the new server zip.
+- **Godot / Stride:** download the new `AkerMcp.Godot-addon.zip` (replace `addons/aker_mcp/`) or `AkerMcp.Stride-source.zip` (run `install-stride-wrapper.ps1` again), then click **Update** next to each AI client in Godot's **AkerMCP** dock or Stride's **AkerMCP → AI clients** window (or run `AkerMcp.Server setup` from the new server zip).
 - **npx entries** follow new releases by themselves (see above); **the global tool** with `dotnet tool update -g AkerMcp.Server`.
 
 Each server version keeps its own folder (about 70 MB) under the per-user folder. `cleanup` deletes the ones nothing uses:

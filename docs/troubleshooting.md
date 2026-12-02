@@ -2,9 +2,9 @@
 
 ## Verifying the Connection
 
-Once both the Unity plugin and an AI client are running, you can verify the connection:
+Once both your editor plugin (or `aker-mcp remote` plug) and an AI client are running, you can verify the connection:
 
-1. **In Unity**: the AkerMcp window should show **Running** (green)
+1. **In the editor**: **Window → AkerMcp** (Unity), the **AkerMCP** tab of the bottom panel (Godot) or **AkerMCP → AI clients** (Stride) should show **Running** (green)
 2. **In the AI client**: ask the AI to use the `inspect` tool:
 
 ```
@@ -30,7 +30,7 @@ If you see this, everything is working.
 
 `AkerMcp.Server doctor` (or `npx -y aker-mcp@latest doctor`) lists what every AI client's `game-engine` entry starts and whether it can, the editors running with the plugin, and what to do next. See [From a terminal](setup.md#from-a-terminal-setup-doctor-and-cleanup).
 
-**Connect in Unity says it could not download the server**
+**Connect in the editor says it could not download the server**
 
 It fetches `AkerMcp.Server-<os>-x64.zip` of the plugin's own version from the GitHub release. Behind a proxy or offline, download that zip yourself, unpack it and run `AkerMcp.Server setup` from the folder: it installs the same server in the same place, and the window then shows the client as connected.
 

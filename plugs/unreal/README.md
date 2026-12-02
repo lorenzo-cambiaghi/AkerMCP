@@ -52,7 +52,7 @@ with its main-thread pump, and execute/evaluate, shared with the Blender addon. 
 
 `test/e2e.mjs` makes a probe project in a temporary folder (the Python plugin on, the basic template level, this plug in
 `Content/Python`), starts the bridge, the editor and the MCP server, and drives the editor through the tools as an AI
-client would.
+client would (25 checks, seen on Windows with Unreal Editor 5.8).
 
 ```
 dotnet build AkerMcp.sln -c Release

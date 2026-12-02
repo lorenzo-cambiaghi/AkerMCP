@@ -89,7 +89,7 @@ of it has only run on Windows so far.
 
 ### 1. Install the plugin for your engine
 
-- **Unity:** download `AkerMCP.unitypackage` from the [latest release](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest) and double-click it to import. No .NET SDK and nothing to compile; the DLLs sit under `Editor/Plugins`, so player builds never carry them.
+- **Unity:** download `AkerMCP.unitypackage` from the [latest release](https://github.com/lorenzo-cambiaghi/AkerMCP/releases/latest) and double-click it to import, or install from the Package Manager via the [`#upm` git URL](docs/setup.md#1a-unity-setup). No .NET SDK and nothing to compile; the DLLs sit under `Editor/Plugins`, so player builds never carry them.
 - **Godot 4 (.NET):** extract `AkerMcp.Godot-addon.zip` into your project's `addons/` folder (you get `addons/aker_mcp/`), add the [editor-only references](docs/setup.md#1b-godot-setup) to your game's `.csproj`, build once and enable the plugin.
 - **Stride Game Studio:** from `AkerMcp.Stride-source.zip`, run `.\install-stride-wrapper.ps1` once and start Game Studio from the **"Stride Game Studio (AkerMCP)"** shortcut it creates. Your official Stride install is not modified. [Details, and the from-source option](docs/setup.md#1c-stride-setup).
 
@@ -109,7 +109,7 @@ Restart the AI client and ask it: *"Inspect the scene hierarchy"*. A tree of you
 
 The AI client starts the server; it only needs to know where the server is, and Connect or `setup` writes that for you. For everything else, [Connecting an AI Client](docs/setup.md#connecting-an-ai-client) has:
 
-- what Connect, Update, Repair and Replace do in the Unity window, and where the server is installed;
+- what Connect, Update, Apply, Repair and Replace do in the editor Connect panels (Unity, Godot, Stride), and where the server is installed;
 - every option of `setup` (`--client`, `--profile core|standard|full`, `--launcher`, `--dry-run`, `--uninstall`) and what `doctor` checks;
 - the entries to write by hand for each client, including running the server from a checkout of this repository.
 
@@ -121,7 +121,7 @@ With more than one editor open, ask the AI to call `engine_status` and pin one b
 
 | Guide | What's inside |
 |---|---|
-| **[Installing and connecting](docs/setup.md)** | Every setup step per engine (Godot `.csproj`, Stride Launcher and from-source), the Unity window, `setup`/`doctor`, manual client configs, updating |
+| **[Installing and connecting](docs/setup.md)** | Every setup step per engine (Unity `.unitypackage` and `#upm`, Godot `.csproj`, Stride Launcher and from-source), the editor Connect panels, `setup`/`doctor`, manual client configs, updating |
 | **[MCP tools and resources](docs/tools.md)** | All 44 tools and the three profiles, `execute`, the runtime loop and `playtest`, `ui_action` and editor consent, how screenshots work, macOS permissions, property paths |
 | **[Sprites, sound and music](docs/audio-and-sprites.md)** | Why AkerMCP makes its own placeholder assets, the SoundFont licence choice, a level theme in one call |
 | **[Engines through the bridge](docs/remote.md)** | `aker-mcp remote`, who may connect, the protocol a plug speaks, and the three.js, Unreal, Blender and C++ plugs |

@@ -96,11 +96,20 @@ measurement. `coords` is how it stops being one.
 
 ## check-doc-links.mjs
 
-Every relative link and image in `README.md` and `docs/*.md` points at a file that exists, and every
+Every relative link and image in `README.md`, `todo.md`, `docs/*.md` and `plugs/*/README.md` points at a file that exists, and every
 `#anchor` names a heading of the file it points into, slugged the way GitHub slugs them (duplicate
 headings get `-1`, `-2`). Links inside code are skipped and external URLs are not fetched. CI runs it
 on every push to main and on every pull request.
 
 ```
 node tools/check-doc-links.mjs [file.md ...]
+```
+
+## sync-python-core.mjs
+
+Copies `plugs/python/akermcp_core/` into the Blender and Unreal plugs (`plugs/blender/akermcp_blender/core` and `plugs/unreal/akermcp_unreal/core`), normalizing line endings and removing stale files, so each plug still installs as a single self-contained folder. CI runs it with `--check` and fails if any copy differs or a destination folder is missing.
+
+```
+node tools/sync-python-core.mjs          # sync both copies from plugs/python/akermcp_core
+node tools/sync-python-core.mjs --check  # verify both copies match (exit 1 on drift)
 ```
