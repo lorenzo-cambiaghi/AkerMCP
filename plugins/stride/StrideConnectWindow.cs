@@ -28,7 +28,7 @@ namespace AkerMcp.StrideAdapter
     internal sealed class StrideConnectWindow : Window
     {
         /// <summary>Stamped with the release version; publish-release.ps1 checks it. The server version Connect installs.</summary>
-        internal const string PluginVersion = "1.7.0";
+        internal const string PluginVersion = "1.8.0";
 
         private const string ReleasesPageUrl = "https://github.com/" + ServerInstall.Repository + "/releases/latest";
         private const string DocsUrl = "https://github.com/" + ServerInstall.Repository + "/blob/main/docs/setup.md#connecting-an-ai-client";
