@@ -274,6 +274,7 @@ namespace AkerMcp.GodotAdapter
         {
             var progress = new Progress<double>(p =>
             {
+                if (!IsInstanceValid(this)) return;
                 _progress.Visible = true;
                 if (p * 100 > _progress.Value) _progress.Value = p * 100;
             });
@@ -283,6 +284,9 @@ namespace AkerMcp.GodotAdapter
             RowOutcome outcome;
             try { outcome = await running; }
             catch (Exception e) { outcome = new RowOutcome(e.Message, true); }
+            // The plugin disabled (or the editor reloading its C#) during a download frees the dock: its controls are
+            // gone, and touching them threw into the editor's main loop.
+            if (!IsInstanceValid(this)) return;
             _progress.Visible = false;
             _progress.Value = 0;
             SetBanner(outcome.Message, outcome.IsError);

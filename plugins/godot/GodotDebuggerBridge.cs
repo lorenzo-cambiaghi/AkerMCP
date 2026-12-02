@@ -31,7 +31,9 @@ namespace AkerMcp.GodotAdapter
 
         // Screenshot ids of our own, far above the Game view's (it counts from 0): both plugins receive every answer, and
         // each keeps only its own.
-        private static long _nextShotId = 1L << 40;
+        private const long FirstShotId = 1L << 40;
+        private static long _nextShotId = FirstShotId;
+        private volatile bool _uninstalled;
         private readonly Dictionary<long, TaskCompletionSource<string?>> _shots = new();
         private readonly HashSet<int> _suspended = new();
         private readonly HashSet<ulong> _consoles = new();
@@ -48,6 +50,10 @@ namespace AkerMcp.GodotAdapter
             var bridge = Current;
             Current = null;
             if (bridge == null) return;
+            // Its sessions outlive it: connected still, they called it at the next run, and it attached the game's console
+            // to a bridge no longer installed, next to the new one's.
+            bridge._uninstalled = true;
+            bridge.DisconnectSessions();
             bridge.DetachConsoles();
             owner.RemoveDebuggerPlugin(bridge);
             lock (bridge._shots)
@@ -70,10 +76,23 @@ namespace AkerMcp.GodotAdapter
             AttachConsoles();
         }
 
+        private void DisconnectSessions()
+        {
+            var changed = new Callable(this, MethodName.OnSessionChanged);
+            var sessions = GetSessions();
+            for (int i = 0; i < sessions.Count; i++)
+            {
+                if (sessions[i].As<EditorDebuggerSession>() is not { } s) continue;
+                if (s.IsConnected(EditorDebuggerSession.SignalName.Started, changed)) s.Disconnect(EditorDebuggerSession.SignalName.Started, changed);
+                if (s.IsConnected(EditorDebuggerSession.SignalName.Stopped, changed)) s.Disconnect(EditorDebuggerSession.SignalName.Stopped, changed);
+            }
+        }
+
         // A run that stopped is no longer anything's to step, and the next one starts unsuspended (its session stopped
         // before it started again).
         private void OnSessionChanged()
         {
+            if (_uninstalled) return;
             lock (_suspended) _suspended.RemoveWhere(id => GetSession(id)?.IsActive() != true);
             AttachConsoles();
         }
@@ -107,13 +126,12 @@ namespace AkerMcp.GodotAdapter
             if (message != "game_view:get_screenshot" || data.Count != 4) return false;
             long id = data[0].AsInt64();
             string path = data[3].AsString();
+            if (id < FirstShotId) return false; // the Game view's own: it counts from 0
             TaskCompletionSource<string?>? waiter;
-            lock (_shots)
-            {
-                if (!_shots.Remove(id, out waiter))
-                    return false; // the Game view's own
-            }
-            waiter.TrySetResult(path);
+            lock (_shots) _shots.Remove(id, out waiter);
+            // Ours, and nobody waits for it (it came after its 10 s, or its request was cancelled): its file was left in
+            // the temp folder, one PNG a late answer.
+            if (waiter == null || !waiter.TrySetResult(path)) TryDelete(path);
             return true;
         }
 
@@ -197,9 +215,15 @@ namespace AkerMcp.GodotAdapter
                 await Task.Delay(100, ct).ConfigureAwait(false);
                 return;
             }
-            var paths = await Task.WhenAll(sessions.Select(id => AskForFrameAsync(main, id, ct, before))).ConfigureAwait(false);
-            foreach (var path in paths)
-                if (path != null) TryDelete(path);
+            var asks = sessions.Select(id => AskForFrameAsync(main, id, ct, before)).ToList();
+            try { await Task.WhenAll(asks).ConfigureAwait(false); }
+            finally
+            {
+                // The answers that came are deleted even when another session's failed (WhenAll then throws, and the
+                // paths it would have returned were left in the temp folder).
+                foreach (var ask in asks)
+                    if (ask.Status == TaskStatus.RanToCompletion && ask.Result is { } path) TryDelete(path);
+            }
         }
 
         private async Task<string?> AskForFrameAsync(IMainThreadDispatcher main, int sessionId, CancellationToken ct, Action<int>? before = null)
@@ -220,7 +244,12 @@ namespace AkerMcp.GodotAdapter
                     return true;
                 }, ct).ConfigureAwait(false);
                 if (!sent) return null;
-                var done = await Task.WhenAny(waiter.Task, Task.Delay(TimeSpan.FromSeconds(10), ct)).ConfigureAwait(false);
+                Task done;
+                using (var timer = CancellationTokenSource.CreateLinkedTokenSource(ct))
+                {
+                    done = await Task.WhenAny(waiter.Task, Task.Delay(TimeSpan.FromSeconds(10), timer.Token)).ConfigureAwait(false);
+                    timer.Cancel(); // a step asks once a frame: each answer's ten seconds went on in a timer of its own
+                }
                 if (done != waiter.Task)
                 {
                     ct.ThrowIfCancellationRequested();

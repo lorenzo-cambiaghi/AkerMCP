@@ -82,7 +82,8 @@ namespace AkerMcp.GodotAdapter
         public async Task<PlayState> SetPausedAsync(bool paused, CancellationToken ct)
         {
             var bridge = GodotDebuggerBridge.Current;
-            if (bridge == null) return SetPaused(paused);
+            // The fallback reads EditorInterface: on the main thread, not on the request's.
+            if (bridge == null) return await _main.RunOnMainThread(() => SetPaused(paused), ct).ConfigureAwait(false);
             var refusal = await RefusalAsync(bridge, ct).ConfigureAwait(false);
             if (refusal != null) return refusal;
             await bridge.SetSuspendedAsync(_main, paused, ct).ConfigureAwait(false);
@@ -92,7 +93,7 @@ namespace AkerMcp.GodotAdapter
         public async Task<PlayState> StepAsync(int frames, CancellationToken ct)
         {
             var bridge = GodotDebuggerBridge.Current;
-            if (bridge == null) return Step(frames);
+            if (bridge == null) return await _main.RunOnMainThread(() => Step(frames), ct).ConfigureAwait(false);
             var refusal = await RefusalAsync(bridge, ct).ConfigureAwait(false);
             if (refusal != null) return refusal;
             frames = Math.Max(1, frames);
