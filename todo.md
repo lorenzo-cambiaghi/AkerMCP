@@ -383,9 +383,13 @@ the capture going the OS way, the temporary frame files left, the dock's button 
       frame 100 ms, unconfirmed, and the capture is the OS's. Only 4.7.2 was run; 4.4.1 and 4.7.2 compile.
 - [ ] **The dock by hand.** Drawn and pressed through `execute`, never looked at or clicked; the download path of
       Connect (no server installed) was not run.
-- [ ] **Unity's window on ConnectPanel.** What a client row says and what its button does is `Shared/Setup/ConnectPanel`,
-      which the Godot dock and Game Studio's window draw (loopback: 7 checks, the download included, with a fake one);
-      `McpEditorWindow` still has its own copy of the same rules. Moving it over needs a run in a Unity editor.
+- **Unity's window on ConnectPanel.** What a client row says and what its button does is `Shared/Setup/ConnectPanel`
+  (loopback: 7 checks, the download included, with a fake one), and `McpEditorWindow` draws it now as the Godot dock and
+  Game Studio's window do; its own copy of the rules is gone. The download goes through `UnityHttp`, as before. Seen in
+  Unity 6000.6.5: `AkerMcpEditorChecks` (94 checks, run in the open editor) presses the window's Codex row with
+  `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders, Connect, another profile (Apply at once, Disconnect when put
+  back), Disconnect; seen failing with the press not reaching the panel and the profile not rescanning. Drawn and looked
+  at in the editor, never clicked by hand; the download path was not run.
 - Not in scope: `sample_state` and `assert_state` evaluate in the editor, so on Godot they read the edited scene, not
   the running game; input still goes the OS-level way into the game's window.
 

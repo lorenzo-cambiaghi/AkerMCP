@@ -19,12 +19,13 @@ namespace AkerMcp.Unity.Editor
     /// Window > AkerMcp. The simple part is what a person needs: is it running, which AI clients are connected, one
     /// button per client, one to update the plugin. Everything else sits under Advanced, collapsed.
     ///
-    /// Connect needs nothing installed: it downloads the server of this plugin's version from the GitHub release into
-    /// the per-user folder (<see cref="ServerInstall"/>) and points the client config at it, with a backup of the file.
-    /// When the plugin is updated, the clients still start the old server and their button turns into Update.
+    /// The client rows are <see cref="ConnectPanel"/>'s, as in Godot's dock and Game Studio's window: what a row says,
+    /// what its button does, Connect's download of the server of this plugin's version (through Unity's own HTTP) and
+    /// the config written with a backup. This window draws them. When the plugin is updated, the clients still start
+    /// the old server and their button turns into Update.
     ///
-    /// The window repaints only when what it shows changes: client configs are re-read when a file's timestamp moves,
-    /// not on a timer, and the connection count is compared before repainting.
+    /// The window repaints only when what it shows changes: client configs are re-read when a file's timestamp or the
+    /// profile moves, not on a timer, and the connection count is compared before repainting.
     /// </summary>
     public class McpEditorWindow : EditorWindow
     {
@@ -48,15 +49,6 @@ namespace AkerMcp.Unity.Editor
             new GUIContent("full (44 tools: sprites, audio, playtest, builds)"),
         };
 
-        private enum RowAction { None, Connect, Update, Apply, Disconnect, Replace, Repair }
-
-        private sealed class ClientRow
-        {
-            public AiClientDefinition Client = null!;
-            public ClientConfigStatus Status = null!;
-            public AiConnection Connection = null!;
-        }
-
         private bool _showAdvanced;
         [SerializeField] private bool _showActivity = true;
         private int _requestedActivityVersion = -1;
@@ -64,8 +56,7 @@ namespace AkerMcp.Unity.Editor
         private bool _showAllClients;
         private Vector2 _scroll;
 
-        private List<ClientRow> _rows = new List<ClientRow>();
-        private string _configSignature = "";
+        private ConnectPanel _panel = null!;
         private double _nextSignatureCheck;
 
         private bool _wasRunning;
@@ -74,11 +65,9 @@ namespace AkerMcp.Unity.Editor
         private string? _banner;
         private MessageType _bannerType = MessageType.Info;
 
-        // Server download (Connect / Update)
-        private bool _downloading;
+        // The server's download (Connect / Update), reported by the panel
         private float _downloadProgress;
         private int _shownProgressPercent = -1;
-        private readonly List<AiClientDefinition> _waitingForServer = new List<AiClientDefinition>();
 
         // Plugin update
         private bool _checkingUpdate;
@@ -96,12 +85,17 @@ namespace AkerMcp.Unity.Editor
             win.minSize = new Vector2(360, 320);
         }
 
-        private void OnEnable() => RescanClients();
+        private void OnEnable()
+        {
+            // Unity's HTTP for the download: the HttpClient of Unity's Mono fails GitHub's certificate chain (see UnityHttp).
+            _panel = new ConnectPanel(PluginVersion, () => SelectedProfile, download: UnityHttp.DownloadFile);
+            _panel.Rescan();
+        }
 
         private void OnFocus()
         {
             // Coming back from the AI client's settings: re-read only if a file actually changed.
-            if (ConfigSignature() != _configSignature) RescanClients();
+            if (_panel.RescanIfChanged()) Repaint();
         }
 
         private void OnInspectorUpdate()
@@ -120,11 +114,7 @@ namespace AkerMcp.Unity.Editor
             if (EditorApplication.timeSinceStartup >= _nextSignatureCheck)
             {
                 _nextSignatureCheck = EditorApplication.timeSinceStartup + 1.0;
-                if (ConfigSignature() != _configSignature)
-                {
-                    RescanClients();
-                    dirty = true;
-                }
+                if (_panel.RescanIfChanged()) dirty = true;
             }
 
             // The activity log repaints the window once per new entry, and only while it is unfolded. The version asked
@@ -135,7 +125,7 @@ namespace AkerMcp.Unity.Editor
                 dirty = true;
             }
 
-            if (_downloading)
+            if (_panel.Downloading)
             {
                 var percent = Mathf.FloorToInt(_downloadProgress * 100);
                 if (percent != _shownProgressPercent)
@@ -245,14 +235,15 @@ namespace AkerMcp.Unity.Editor
             EditorGUILayout.BeginVertical(EditorStyles.helpBox);
             GUILayout.Label("Connect your AI", EditorStyles.boldLabel);
 
-            if (_downloading)
+            var downloading = _panel.Downloading;
+            if (downloading)
             {
                 var rect = GUILayoutUtility.GetRect(18, 18, GUILayout.ExpandWidth(true));
                 EditorGUI.ProgressBar(rect, _downloadProgress, $"Downloading the AkerMCP server {PluginVersion}... {Mathf.FloorToInt(_downloadProgress * 100)}%");
                 EditorGUILayout.Space(2);
             }
 
-            var rows = _showAllClients ? _rows : _rows.Where(r => r.Client.IsInstalled || r.Connection.Kind != ConnectionKind.NotConfigured).ToList();
+            var rows = _panel.Visible(_showAllClients);
             if (rows.Count == 0)
             {
                 EditorGUILayout.LabelField(
@@ -261,7 +252,7 @@ namespace AkerMcp.Unity.Editor
                     EditorStyles.wordWrappedMiniLabel);
             }
 
-            using (new EditorGUI.DisabledScope(_downloading))
+            using (new EditorGUI.DisabledScope(downloading))
             {
                 foreach (var row in rows)
                     DrawClientRow(row);
@@ -282,194 +273,48 @@ namespace AkerMcp.Unity.Editor
 
         private void DrawClientRow(ClientRow row)
         {
-            var (text, style, tooltip) = Describe(row);
-            var action = ActionFor(row);
-
             EditorGUILayout.BeginHorizontal();
             GUILayout.Label(new GUIContent(row.Client.DisplayName, row.Client.ConfigPath), GUILayout.Width(125));
-            GUILayout.Label(new GUIContent(text, tooltip), style, GUILayout.ExpandWidth(true), GUILayout.MinWidth(60));
-            if (action != RowAction.None)
-            {
-                var (label, hint) = Label(action);
-                if (GUILayout.Button(new GUIContent(label, hint), GUILayout.Width(80)))
-                    Run(row, action);
-            }
-            else if (row.Connection.Kind == ConnectionKind.Unreadable)
-            {
-                if (GUILayout.Button(new GUIContent("Show file", "Open the folder of the file to fix it by hand."), GUILayout.Width(80)))
-                    EditorUtility.RevealInFinder(row.Client.ConfigPath);
-            }
+            GUILayout.Label(new GUIContent(row.Text, row.Tooltip), StyleOf(row.Tone), GUILayout.ExpandWidth(true), GUILayout.MinWidth(60));
+            // Run after this event: the press rescans the rows, which IMGUI must not see change halfway through drawing them.
+            if (row.Action != RowAction.None && GUILayout.Button(new GUIContent(row.ActionLabel, row.ActionTooltip), GUILayout.Width(80)))
+                EditorApplication.delayCall += () => _ = Press(row);
             EditorGUILayout.EndHorizontal();
         }
 
-        private (string text, GUIStyle style, string tooltip) Describe(ClientRow row)
+        /// <summary>
+        /// A row's button: what the panel does for it, then the banner and the rows. A download of the server is the only
+        /// part that waits; the task ends when everything is done.
+        /// </summary>
+        internal async Task Press(ClientRow row)
         {
-            var c = row.Connection;
-            var projects = row.Status.ProjectEntries;
-            var projectNote = projects.Count == 0
-                ? ""
-                : $"\n{projects.Count} project(s) have their own entry, which wins inside them:\n" + string.Join("\n", projects.Take(5));
-
-            switch (c.Kind)
+            if (this == null) return; // closed before the press came round
+            if (row.Action == RowAction.ShowFile)
             {
-                case ConnectionKind.NotConfigured:
-                    return (projects.Count > 0 ? $"Set per project ({projects.Count})" : "Not connected",
-                        _mutedStyle!, "Connect writes the 'game-engine' entry in " + row.Client.ConfigPath + projectNote);
-                case ConnectionKind.Installed when c.RunsVersion(PluginVersion):
-                    return ("Connected" + (c.Profile != "standard" ? $" ({c.Profile})" : ""), _okStyle!,
-                        $"Starts the AkerMCP server {c.ServerVersion}, profile {c.Profile}." + projectNote);
-                case ConnectionKind.Installed:
-                    return ($"Uses server {c.ServerVersion}", _warnStyle!,
-                        $"This plugin is {PluginVersion}. Update points {row.Client.DisplayName} at server {PluginVersion}." + projectNote);
-                // What `npx -y aker-mcp@latest setup` and `aker-mcp setup` write, as the README tells people to: connected,
-                // not "your own setup" — a reader who followed the README must not be offered to replace it.
-                case ConnectionKind.Npx:
-                    return ("Connected (npx)" + (c.Profile != "standard" ? $" ({c.Profile})" : ""), _okStyle!,
-                        $"Starts npx aker-mcp@latest, which follows new releases by itself; profile {c.Profile}." + projectNote);
-                case ConnectionKind.DotnetTool:
-                    return ("Connected (dotnet tool)" + (c.Profile != "standard" ? $" ({c.Profile})" : ""), _okStyle!,
-                        $"Starts the .NET global tool aker-mcp (update it with: dotnet tool update -g AkerMcp.Server); profile {c.Profile}." + projectNote);
-                case ConnectionKind.Broken:
-                case ConnectionKind.Unreadable:
-                    return ("Cannot start", _errorStyle!, c.Summary + projectNote);
-                default:
-                    return ("Your own setup", _mutedStyle!, c.Summary + $" (profile {c.Profile})." + projectNote);
-            }
-        }
-
-        private RowAction ActionFor(ClientRow row)
-        {
-            var c = row.Connection;
-            switch (c.Kind)
-            {
-                case ConnectionKind.NotConfigured: return RowAction.Connect;
-                case ConnectionKind.Unreadable: return RowAction.None;
-                case ConnectionKind.Broken: return RowAction.Repair;
-                case ConnectionKind.Installed:
-                    if (!c.RunsVersion(PluginVersion)) return RowAction.Update;
-                    return c.Profile != SelectedProfile ? RowAction.Apply : RowAction.Disconnect;
-                case ConnectionKind.Npx:
-                case ConnectionKind.DotnetTool:
-                    return c.Profile != SelectedProfile ? RowAction.Apply : RowAction.Disconnect;
-                default: return RowAction.Replace;
-            }
-        }
-
-        private (string label, string tooltip) Label(RowAction action)
-        {
-            switch (action)
-            {
-                case RowAction.Connect: return ("Connect", $"Install the AkerMCP server {PluginVersion} if needed and add it to this client. The file is backed up first.");
-                case RowAction.Update: return ("Update", $"Point this client at the AkerMCP server {PluginVersion}, the version of this plugin.");
-                case RowAction.Apply: return ("Apply", $"Switch this client to the '{SelectedProfile}' tool profile chosen under Advanced.");
-                case RowAction.Disconnect: return ("Disconnect", "Remove the 'game-engine' entry from this client. Its other servers are left alone.");
-                case RowAction.Repair: return ("Repair", $"Point this client at the AkerMCP server {PluginVersion}, which this plugin installs.");
-                case RowAction.Replace: return ("Replace", $"Replace your own entry with the AkerMCP server {PluginVersion} that this plugin manages. The file is backed up first.");
-                default: return ("", "");
-            }
-        }
-
-        private void Run(ClientRow row, RowAction action)
-        {
-            if (action == RowAction.Disconnect)
-            {
-                var removed = McpConfigPatcher.Remove(row.Client);
-                SetBanner(removed.Message, removed.Success ? MessageType.Info : MessageType.Error);
-                RescanClients();
+                EditorUtility.RevealInFinder(row.Client.ConfigPath);
                 return;
             }
-
-            // A new profile for an npx or global-tool entry keeps the launcher it has: Apply is not a way to switch to the
-            // installed server (Replace would be, and it is not offered for these).
-            if (action == RowAction.Apply && row.Connection.Kind == ConnectionKind.Npx)
-            {
-                ConfigureWith(row.Client, McpServerLaunchSpec.NpxLatest(SelectedProfile));
-                return;
-            }
-            if (action == RowAction.Apply && row.Connection.Kind == ConnectionKind.DotnetTool)
-            {
-                ConfigureWith(row.Client, McpServerLaunchSpec.DotnetTool(SelectedProfile));
-                return;
-            }
-
-            if (ServerInstall.RuntimeId == null)
-            {
-                SetBanner("There is no prebuilt AkerMCP server for this computer: build it from source (see the Setup Guide under Advanced).", MessageType.Error);
-                return;
-            }
-
-            if (ServerInstall.IsInstalled(PluginVersion))
-            {
-                ConfigureWithInstalledServer(row.Client);
-                return;
-            }
-
-            if (!_waitingForServer.Contains(row.Client)) _waitingForServer.Add(row.Client);
-            if (_downloading) return;
-
-            _downloading = true;
             _downloadProgress = 0;
             _shownProgressPercent = -1;
-            SetBanner(null, MessageType.Info);
-
             // Reports can arrive out of order: keep the furthest one.
             var progress = new Progress<double>(p => { if (p > _downloadProgress) _downloadProgress = (float)p; });
-            ServerInstall.EnsureAsync(PluginVersion, UnityHttp.DownloadFile, progress).ContinueWith(t =>
-            {
-                var error = t.Exception?.GetBaseException();
-                EditorMainThread.Post(() => OnServerReady(error));
-            });
+            SetBanner(null, MessageType.Info);
+            var running = _panel.RunAsync(row, progress);
+            if (!running.IsCompleted) Repaint(); // a download: the rows wait for it
+            RowOutcome outcome;
+            try { outcome = await running; }
+            catch (Exception e) { outcome = new RowOutcome(e.Message, true); }
+            if (this == null) return; // the window was closed during the download
+            SetBanner(outcome.Message, outcome.IsError ? MessageType.Error : MessageType.Info);
         }
 
-        private void OnServerReady(Exception? error)
+        private GUIStyle StyleOf(RowTone tone) => tone switch
         {
-            _downloading = false;
-            var clients = _waitingForServer.ToList();
-            _waitingForServer.Clear();
-
-            if (error != null)
-            {
-                SetBanner($"Could not download the AkerMCP server {PluginVersion}: {error.Message}\n" +
-                          $"Check the connection and try again, or download AkerMcp.Server-{ServerInstall.RuntimeId}.zip from the " +
-                          "Releases page and run 'AkerMcp.Server setup' from the unpacked folder.", MessageType.Error);
-                Repaint();
-                return;
-            }
-
-            foreach (var client in clients)
-                ConfigureWithInstalledServer(client);
-        }
-
-        private void ConfigureWithInstalledServer(AiClientDefinition client) =>
-            ConfigureWith(client, McpServerLaunchSpec.Executable(ServerInstall.ExecutablePath(PluginVersion), SelectedProfile));
-
-        private void ConfigureWith(AiClientDefinition client, McpServerLaunchSpec spec)
-        {
-            var result = McpConfigPatcher.Configure(client, spec);
-            SetBanner(result.Message, result.Success ? MessageType.Info : MessageType.Error);
-            RescanClients();
-        }
-
-        private void RescanClients()
-        {
-            _configSignature = ConfigSignature();
-            _rows = AiClientCatalog.All
-                .Select(c =>
-                {
-                    var status = McpConfigPatcher.Inspect(c);
-                    return new ClientRow { Client = c, Status = status, Connection = AiConnection.Classify(status) };
-                })
-                .ToList();
-            Repaint();
-        }
-
-        /// <summary>Existence and timestamp of every client config: a file stat each, no parsing.</summary>
-        private static string ConfigSignature() =>
-            string.Join("|", AiClientCatalog.All.Select(c =>
-            {
-                try { return File.Exists(c.ConfigPath) ? File.GetLastWriteTimeUtc(c.ConfigPath).Ticks.ToString() : "-"; }
-                catch (Exception) { return "?"; }
-            }));
+            RowTone.Ok => _okStyle!,
+            RowTone.Warning => _warnStyle!,
+            RowTone.Error => _errorStyle!,
+            _ => _mutedStyle!,
+        };
 
         // ---- Plugin update -------------------------------------------------------------------------------------
 
@@ -604,6 +449,12 @@ namespace AkerMcp.Unity.Editor
             }
         }
 
+        private void SetProfile(string profile)
+        {
+            EditorPrefs.SetString(ProfilePref, profile);
+            _panel.RescanIfChanged(); // the rows' Apply depends on it: now, not at the next second's check
+        }
+
         private void DrawAdvanced()
         {
             _showAdvanced = EditorGUILayout.Foldout(_showAdvanced, "Advanced", true);
@@ -628,7 +479,7 @@ namespace AkerMcp.Unity.Editor
             var profileIndex = Math.Max(0, Array.IndexOf(ProfileNames, SelectedProfile));
             var newProfileIndex = EditorGUILayout.Popup(new GUIContent("Tool profile", "What Connect, Update and Apply write. More tools cost more tokens per request."),
                 profileIndex, ProfileLabels);
-            if (newProfileIndex != profileIndex) EditorPrefs.SetString(ProfilePref, ProfileNames[newProfileIndex]);
+            if (newProfileIndex != profileIndex) SetProfile(ProfileNames[newProfileIndex]);
 
             EditorGUILayout.Space(4);
             if (UnityMcpPlugin.IsRunning && !string.IsNullOrEmpty(UnityMcpPlugin.Instance.CurrentPipeName))
@@ -668,14 +519,8 @@ namespace AkerMcp.Unity.Editor
             SessionState.SetBool(OutdatedNoticeSessionKey, true);
             try
             {
-                foreach (var client in AiClientCatalog.All)
-                {
-                    if (!client.IsInstalled) continue;
-                    var connection = AiConnection.Classify(McpConfigPatcher.Inspect(client));
-                    if (connection.Kind == ConnectionKind.Installed && !connection.RunsVersion(PluginVersion))
-                        Debug.Log($"[AkerMcp] {client.DisplayName} still starts the AkerMCP server {connection.ServerVersion}; this plugin is {PluginVersion}. " +
-                                  "Open Window > AkerMcp and click Update next to it.");
-                }
+                foreach (var line in ConnectPanel.ClientsOnOtherVersions(PluginVersion, "Open Window > AkerMcp"))
+                    Debug.Log("[AkerMcp] " + line);
             }
             catch (Exception ex)
             {

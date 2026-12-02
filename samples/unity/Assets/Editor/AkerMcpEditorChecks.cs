@@ -69,6 +69,7 @@ public static class AkerMcpEditorChecks
             Section(AssetsAreFoundInspectedAndAssigned);
             Section(PauseAndReadOnlyAnswerFromTheEditor);
             Section(ActivityLogOutlivesThePlugin);
+            Section(ConnectWindowDrawsTheSharedPanel);
             Section(FocusObjectFramesAndPutsTheViewBack);
             Section(ExecuteRunsAndReports);
             Section(FailedWriteLeavesNoUndoStep);
@@ -615,6 +616,66 @@ public static class AkerMcpEditorChecks
             "the log comes back from SessionState text as it was: " + UnityActivityLog.Save(restored));
         UnityActivityLog.Load(restored, "not json");
         Check(restored.Snapshot().Count == 2, "text it cannot read leaves the log as it was");
+    }
+
+    /// <summary>
+    /// Window > AkerMcp draws ConnectPanel's rows: the window's Connect writes Codex's config pointed at the server of the
+    /// plugin's version, another tool profile makes the row offer Apply at once (and Disconnect when put back), and
+    /// Disconnect takes the entry out. Codex's config and the server folder are temporary (CODEX_HOME, AKER_MCP_HOME, a
+    /// placeholder server so nothing is downloaded), and the variables and the profile are put back after.
+    /// </summary>
+    private static void ConnectWindowDrawsTheSharedPanel()
+    {
+        const BindingFlags Own = BindingFlags.NonPublic | BindingFlags.Instance;
+        const string ProfilePref = "AkerMcp_SetupProfile";
+        var home = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-unity-connect-" + Guid.NewGuid().ToString("N"));
+        var codexHome = System.IO.Path.Combine(home, "codex");
+        var oldCodex = Environment.GetEnvironmentVariable("CODEX_HOME");
+        var oldAker = Environment.GetEnvironmentVariable(AkerMcp.Shared.Setup.ServerInstall.RootVariable);
+        var hadProfile = EditorPrefs.HasKey(ProfilePref);
+        var oldProfile = EditorPrefs.GetString(ProfilePref, "standard");
+        var type = typeof(AkerMcp.Unity.Editor.McpEditorWindow);
+        var version = (string)type.GetField("PluginVersion", BindingFlags.NonPublic | BindingFlags.Static).GetRawConstantValue();
+        AkerMcp.Unity.Editor.McpEditorWindow window = null;
+        try
+        {
+            System.IO.Directory.CreateDirectory(codexHome);
+            Environment.SetEnvironmentVariable("CODEX_HOME", codexHome);
+            Environment.SetEnvironmentVariable(AkerMcp.Shared.Setup.ServerInstall.RootVariable, System.IO.Path.Combine(home, "server"));
+            var exe = AkerMcp.Shared.Setup.ServerInstall.ExecutablePath(version);
+            System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(exe));
+            System.IO.File.WriteAllText(exe, "placeholder");
+            EditorPrefs.SetString(ProfilePref, "standard");
+
+            window = ScriptableObject.CreateInstance<AkerMcp.Unity.Editor.McpEditorWindow>(); // OnEnable reads the clients
+            var panel = (AkerMcp.Shared.Setup.ConnectPanel)type.GetField("_panel", Own).GetValue(window);
+            AkerMcp.Shared.Setup.ClientRow Codex() => panel.Rows.First(r => r.Client.Id == "codex");
+            System.Threading.Tasks.Task Press() => (System.Threading.Tasks.Task)type.GetMethod("Press", Own).Invoke(window, new object[] { Codex() });
+            void SetProfile(string p) => type.GetMethod("SetProfile", Own).Invoke(window, new object[] { p });
+            var toml = System.IO.Path.Combine(codexHome, "config.toml");
+            string Config() => System.IO.File.Exists(toml) ? System.IO.File.ReadAllText(toml) : "";
+
+            Check(Codex().ActionLabel == "Connect", "the window's Codex row, from the shared panel, offers Connect: " + Codex().ActionLabel);
+            var connect = Press();
+            Check(connect.IsCompleted && Config().Contains("game-engine") && (Config().Contains(exe) || Config().Contains(exe.Replace("\\", "\\\\"))),
+                "the window's Connect writes Codex's config, pointed at the server of the plugin's version: " + Config());
+            SetProfile("full");
+            var other = Codex().ActionLabel;
+            SetProfile("standard");
+            Check(other == "Apply" && Codex().ActionLabel == "Disconnect",
+                $"another tool profile makes the row offer Apply at once, and Disconnect when put back: {other}, {Codex().ActionLabel}");
+            var disconnect = Press();
+            Check(disconnect.IsCompleted && !Config().Contains("game-engine") && Codex().ActionLabel == "Connect",
+                "and its Disconnect takes the entry out: " + Config());
+        }
+        finally
+        {
+            if (window != null) UnityEngine.Object.DestroyImmediate(window);
+            Environment.SetEnvironmentVariable("CODEX_HOME", oldCodex);
+            Environment.SetEnvironmentVariable(AkerMcp.Shared.Setup.ServerInstall.RootVariable, oldAker);
+            if (hadProfile) EditorPrefs.SetString(ProfilePref, oldProfile); else EditorPrefs.DeleteKey(ProfilePref);
+            try { System.IO.Directory.Delete(home, true); } catch (Exception) { /* a temporary folder */ }
+        }
     }
 
     /// <summary>

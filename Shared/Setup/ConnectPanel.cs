@@ -60,8 +60,8 @@ namespace AkerMcp.Shared.Setup
 
     /// <summary>
     /// The Connect panel of an editor plugin, without its widgets: which AI clients there are, how each is connected,
-    /// what its button does, and doing it. Godot's dock and Game Studio's window draw it; each draws in its own toolkit,
-    /// and none decides on its own what a row says or what Connect does.
+    /// what its button does, and doing it. Unity's window, Godot's dock and Game Studio's window draw it; each draws in its
+    /// own toolkit, and none decides on its own what a row says or what Connect does.
     /// <para>
     /// Connect needs nothing installed: it downloads the server of the plugin's version from the GitHub release into the
     /// per-user folder (<see cref="ServerInstall"/>) and points the client's config at it, with a backup of the file.
