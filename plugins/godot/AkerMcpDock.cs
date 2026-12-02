@@ -129,7 +129,7 @@ namespace AkerMcp.GodotAdapter
             profile.ItemSelected += index =>
             {
                 EditorInterface.Singleton.GetEditorSettings().SetSetting(ProfileSetting, ProfileNames[(int)index]);
-                ShowRows(force: true); // the rows' Apply depends on it
+                if (_panel.RescanIfChanged()) ShowRows(force: false); // the rows' Apply depends on it: now, not at the next check
             };
             profileRow.AddChild(profile);
 

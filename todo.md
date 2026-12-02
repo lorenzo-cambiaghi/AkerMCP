@@ -356,7 +356,7 @@ engine. They go out in `initialize` and `tools/list`, before any engine has conn
 
 ## Godot: the running game, and the dock (December 2026)
 
-Seen working in a Godot 4.7.2 .NET editor, opened on a probe game by `tests/godot-runtime/e2e.mjs` (15 checks; the
+Seen working in a Godot 4.7.2 .NET editor, opened on a probe game by `tests/godot-runtime/e2e.mjs` (16 checks; the
 project is built in a temporary folder for the editor's own Godot.NET.Sdk, and the addon linked from plugins/godot):
 
 - **The running game, through the editor's debugger** (`GodotDebuggerBridge`, an `EditorDebuggerPlugin`), with the
@@ -371,7 +371,8 @@ project is built in a temporary folder for the editor's own Godot.NET.Sdk, and t
 - **The AkerMCP dock** (AKER-13): status, Start/Stop, one button per AI client (Connect, Update, Apply, Disconnect),
   Advanced (execute, profile, pipe, server folder), on `Shared/Setup` as Unity's window. Connect and Disconnect were
   pressed for Codex, with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders: the config is written pointed at the
-  server of the plugin's version, then the entry taken out. From 4.6 it is an `EditorDock` (the bottom panel by
+  server of the plugin's version, then the entry taken out; between the two another profile makes the row say Apply at
+  once (the editor setting left as found). From 4.6 it is an `EditorDock` (the bottom panel by
   default), before it the bottom panel.
 
 Each seen failing with its fix sabotaged: the barrier of each step and the last one (the probe's frames take 40 ms on
@@ -400,8 +401,8 @@ window, and with the game left running.
       (ended with its tree after five seconds), nor one whose build fails.
 - **AkerMCP > AI clients**, an entry added to Game Studio's menu bar (the window's first `Menu`, found in its visual
   tree: Game Studio has no menu API for a plugin), opens a WPF window drawing `ConnectPanel`. The e2e opens it from the
-  entry and presses Codex's Connect and Disconnect with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders, then Stop
-  with a game running (10 checks in all); seen failing with no menu entry, the button unwired and the rows not redrawn.
+  entry and presses Codex's Connect and Disconnect with `CODEX_HOME` and `AKER_MCP_HOME` in temporary folders, another
+  profile in between, then Stop with a game running (11 checks in all); seen failing with no menu entry, the button unwired and the rows not redrawn.
 - [ ] **The window by eye and by hand**, in Game Studio's dark theme: built in code and pressed through `execute`, never
       looked at or clicked. The download path of Connect was not run here either.
 
@@ -413,7 +414,7 @@ Each was checked against the code first; the fixes went in by area (`06e5196` im
 and docs), each with a check seen failing with its fix sabotaged unless said here.
 
 - **The Python core** (`plugs/python/akermcp_core`) has checks of its own now, in plain CPython with no editor
-  (`plugs/python/test`, 19), which CI runs on the three platforms: an answer sent only on the connection its request
+  (`plugs/python/test`, 26), which CI runs on the three platforms: an answer sent only on the connection its request
   came on, a script's timeout that its own `except Exception` cannot swallow, NaN in an answer, a close not held by a
   send, a refusal's reason without Content-Length, a Deferred's cleanup.
 - **Not a defect**: an undo of an Unreal actor's move was said to need its root component's `modify()`. With only the
@@ -425,6 +426,12 @@ and docs), each with a check seen failing with its fix sabotaged unless said her
 - CI also fails on a NuGet package with a known vulnerability, and every Python file of the plugs is compiled.
   `publish-release.ps1` checks Blender's `bl_info` version; `build-package.sh` zips the servers, as the release and
   Connect expect (it made .tar.gz).
+- **Its check of the fixes** found two small things, both real. A new tool profile redrew the rows from what was read
+  before it, so Apply came a second later (Godot's dock and Game Studio's window; each e2e now changes the profile and
+  reads the row at once). And a stop while the hello waited for its answer could not reach the socket's thread: an
+  answer after the stop said connected for good, and a start meanwhile brought the old thread back beside the new one.
+  The connection is now closable from the moment it opens, each run has a stop of its own, and a stopped run's late
+  status, stderr and failed connect are not the plug's (7 core checks, each seen failing).
 
 - [ ] **Loopback on Linux and macOS.** The suite runs on Windows only; the Linux job builds the server and starts the
       launcher. The checks that matter most there were never run: the bridge's assets refusing a dangling link (Linux and

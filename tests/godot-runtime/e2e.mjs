@@ -233,6 +233,34 @@ const exeInToml = installed.replace(/\\/g, '\\\\');
 check('the dock\'s Connect writes Codex\'s config, pointed at the server of the plugin\'s version',
   /^"?Connect\|/.test(connected) && connected.includes('game-engine') && (connected.includes(exeInToml) || connected.includes(installed)),
   connected);
+// Another tool profile in the dock: the connected row offers Apply at once, and Disconnect again when it is put back. The
+// rows were redrawn from what was read before the change, and followed it only at the next second's check. The editor
+// setting is left as it was found (taken out if it was not there): it is the user's own.
+const profiled = json((await call('execute', { code: `using System.Linq;
+var dock = EditorInterface.Singleton.GetBaseControl().FindChild("AkerMcpDock", true, false);
+if (dock == null) return "no dock";
+var option = dock.FindChildren("*", "OptionButton", true, false).OfType<OptionButton>().FirstOrDefault();
+if (option == null) return "no profile list";
+string Label()
+{
+    var row = dock.FindChild("codex", true, false);
+    return row == null ? "no codex row" : (row.FindChild("Action", true, false) as Button)?.Text ?? "no button";
+}
+var settings = EditorInterface.Singleton.GetEditorSettings();
+const string setting = "aker_mcp/tool_profile";
+var had = settings.HasSetting(setting);
+var saved = had ? settings.GetSetting(setting) : default;
+var start = option.Selected;
+var other = (start + 1) % option.ItemCount;
+option.Select(other);
+option.EmitSignal(OptionButton.SignalName.ItemSelected, (long)other);
+var changed = Label();
+option.Select(start);
+option.EmitSignal(OptionButton.SignalName.ItemSelected, (long)start);
+var back = Label();
+if (had) settings.SetSetting(setting, saved); else settings.Erase(setting);
+return changed + "|" + back;` })).text)?.returnValue;
+check('another tool profile turns the connected row\'s button into Apply at once, and Disconnect when put back', profiled === 'Apply|Disconnect', String(profiled));
 const disconnected = await press('Disconnect');
 check('and Disconnect, on the row as it is redrawn, takes the entry out', /^"?Disconnect\|/.test(disconnected) && !disconnected.includes('game-engine'),
   disconnected);

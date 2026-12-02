@@ -140,7 +140,7 @@ namespace AkerMcp.StrideAdapter
             profile.SelectionChanged += (s, e) =>
             {
                 StrideSettings.Save(StrideSettings.Load() with { Profile = ProfileNames[Math.Max(0, profile.SelectedIndex)] });
-                ShowRows(force: true); // the rows' Apply depends on it
+                if (_panel.RescanIfChanged()) ShowRows(force: false); // the rows' Apply depends on it: now, not at the timer's tick
             };
             profileRow.Children.Add(profile);
             advanced.Children.Add(profileRow);

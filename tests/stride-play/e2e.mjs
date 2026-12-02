@@ -120,8 +120,7 @@ check('and get_play_state says no game runs', after?.isPlaying === false, JSON.s
 
 // ---- the Connect window ------------------------------------------------------------------------------------------
 // Opened from the menu entry, and its Codex row's button pressed, as clicks would: found by name and tag, as built.
-const press = async (expected) => {
-  const r = await call('execute', { code: `using System.Linq;
+const finder = `using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -142,7 +141,9 @@ DependencyObject Find(DependencyObject from, System.Func<DependencyObject, bool>
     }
     return null;
 }
-var window = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.GetType().Name == "StrideConnectWindow");
+`;
+const press = async (expected) => {
+  const r = await call('execute', { code: finder + `var window = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.GetType().Name == "StrideConnectWindow");
 if (window == null)
 {
     var entry = Find(Application.Current.MainWindow, n => n is MenuItem m && m.Name == "AkerMcpMenu") as MenuItem;
@@ -167,6 +168,23 @@ const connected = await press('Connect');
 const exeInToml = installed.replace(/\\/g, '\\\\');
 check('AkerMCP > AI clients opens the window; its Connect writes Codex\'s config, pointed at the server of the plugin\'s version',
   /^Connect\|/.test(connected) && connected.includes('game-engine') && (connected.includes(exeInToml) || connected.includes(installed)), connected);
+// Another tool profile in Advanced: the connected row offers Apply at once, and Disconnect again when it is put back. The
+// rows were redrawn from what was read before the change, and followed it only at the next second's check.
+const profiled = json((await call('execute', { code: finder + `var window = Application.Current.Windows.OfType<Window>().FirstOrDefault(w => w.GetType().Name == "StrideConnectWindow");
+if (window == null) return "no window";
+var combo = Find(window, n => n is ComboBox) as ComboBox;
+if (combo == null) return "no profile list";
+string Label()
+{
+    var row = Find(window, n => n is Grid g && (g.Tag as string) == "codex");
+    return row == null ? "no codex row" : (Find(row, n => n is Button b && b.Name == "Action") as Button)?.Content as string ?? "no button";
+}
+var start = combo.SelectedIndex;
+combo.SelectedIndex = (start + 1) % combo.Items.Count;
+var other = Label();
+combo.SelectedIndex = start;
+return other + "|" + Label();`, timeout_ms: 20000 })).text)?.returnValue;
+check('another tool profile turns the connected row\'s button into Apply at once, and Disconnect when put back', profiled === 'Apply|Disconnect', String(profiled));
 const disconnected = await press('Disconnect');
 check('and Disconnect, on the row as it is redrawn, takes the entry out', /^Disconnect\|/.test(disconnected) && !disconnected.includes('game-engine'), disconnected);
 
