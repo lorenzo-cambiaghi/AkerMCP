@@ -122,3 +122,14 @@ jobs:
         run: |
           npm ci --no-audit --no-fund
           npm test
+
+      # The Python plugs (Blender, Unreal): every file compiles, and their shared core's checks run in plain CPython,
+      # the version Blender and Unreal ship. The plugs themselves need their editor: plugs/*/test/e2e.mjs, by hand.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Python plugs
+        run: |
+          python -m compileall -q plugs/python plugs/blender plugs/unreal
+          python -m unittest discover -s plugs/python/test -v

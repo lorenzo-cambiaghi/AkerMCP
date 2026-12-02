@@ -10,6 +10,12 @@ import traceback
 OUTPUT_LIMIT = 64 * 1024
 
 
+class ScriptTimeout(BaseException):
+    """Raised into a script past its timeout. A BaseException, as KeyboardInterrupt is: the `except Exception` a script
+    wraps its own work in does not swallow it and run on. (A bare `except:` still can: Python stops tracing a thread
+    whose trace function raised, so such a script then runs to its end.)"""
+
+
 def as_function(code, filename="<execute>"):
     """The code as the body of a function: 'return x' works, and a last bare expression is returned too."""
     tree = ast.parse(code, filename, "exec")
@@ -27,18 +33,18 @@ def as_function(code, filename="<execute>"):
 
 
 @contextlib.contextmanager
-def deadline(timeout_ms):
-    """Python has no way to stop a thread: a trace function checks the time at every line and raises past it. A call
-    into the engine's C or C++ code (a render, a build) runs to its end; the line after it stops."""
-    if not timeout_ms or timeout_ms <= 0:
+def deadline(until, timeout_ms):
+    """Until the monotonic time `until` (None: no limit), a trace function checks the time at every line and raises
+    ScriptTimeout past it. Python has no other way to stop a thread; a call into the engine's C or C++ code (a render, a
+    build) runs to its end, and the line after it stops."""
+    if until is None:
         yield
         return
-    until = time.monotonic() + timeout_ms / 1000.0
     previous = sys.gettrace()
 
     def tracer(frame, event, arg):
         if time.monotonic() > until:
-            raise TimeoutError(f"the script ran past its {timeout_ms} ms (timeout_ms)")
+            raise ScriptTimeout(f"the script ran past its {timeout_ms} ms (timeout_ms)")
         return tracer
 
     sys.settrace(tracer)
@@ -46,6 +52,10 @@ def deadline(timeout_ms):
         yield
     finally:
         sys.settrace(previous)
+
+
+def _until(timeout_ms):
+    return time.monotonic() + timeout_ms / 1000.0 if timeout_ms and timeout_ms > 0 else None
 
 
 def execute(code, timeout_ms, scope_for, to_json):
@@ -62,10 +72,15 @@ def execute(code, timeout_ms, scope_for, to_json):
         return {"success": False, "returnValue": None, "output": "", "error": f"SyntaxError: {e.msg} (line {e.lineno})"}
     scope = scope_for(log)
     try:
-        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output), deadline(timeout_ms):
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(output), deadline(_until(timeout_ms), timeout_ms):
             exec(compiled, scope)
             value = scope["__aker_execute__"]()
         result = {"success": True, "returnValue": to_json(value), "error": None}
+    except ScriptTimeout as e:
+        result = {"success": False, "returnValue": None, "error": f"TimeoutError: {e}"}
+    except SystemExit as e:
+        # sys.exit() in a script ends the script, not the editor: past here it would reach the editor's own loop.
+        result = {"success": False, "returnValue": None, "error": f"the script called sys.exit({e.code!r})"}
     except Exception as e:  # the script's own error is the answer, not the plug's
         frames = [f for f in traceback.extract_tb(e.__traceback__) if f.filename == "<execute>"]
         where = f" (line {frames[-1].lineno})" if frames else ""
@@ -79,19 +94,32 @@ def execute(code, timeout_ms, scope_for, to_json):
 
 
 def evaluate(expressions, timeout_ms, scope, to_json):
-    """Every expression in the same frame, each its own error."""
+    """Every expression in the same frame, each its own error, all within one `timeout_ms`. Each is traced on its own: a
+    probe that ran past the time is that probe's error, and the ones after it are not evaluated."""
+    until = _until(timeout_ms)
     out = []
-    with deadline(timeout_ms):
-        for expression in expressions:
-            try:
-                out.append({"value": to_json(eval(compile(str(expression), "<probe>", "eval"), scope))})
-            except Exception as e:
-                out.append({"error": f"{type(e).__name__}: {e}"})
+    for expression in expressions:
+        if until is not None and time.monotonic() > until:
+            out.append({"error": f"not evaluated: the probes ran past their {timeout_ms} ms"})
+            continue
+        try:
+            with deadline(until, timeout_ms):
+                value = eval(compile(str(expression), "<probe>", "eval"), scope)
+            out.append({"value": to_json(value)})
+        except ScriptTimeout as e:
+            out.append({"error": f"TimeoutError: {e}"})
+        except SystemExit as e:
+            out.append({"error": f"the probe called sys.exit({e.code!r})"})
+        except Exception as e:
+            out.append({"error": f"{type(e).__name__}: {e}"})
     return out
 
 
 def timeout_of(params, default=5000):
+    """The request's timeoutMs. Missing, 0, negative or not a finite number is the default: never no limit, since the
+    bridge waits only timeoutMs plus 5 s, and a script left without one would hold the editor past it."""
     try:
-        return max(0, int(float(params.get("timeoutMs") or default)))
-    except (TypeError, ValueError):
+        value = int(float(params.get("timeoutMs")))
+    except (TypeError, ValueError, OverflowError):
         return default
+    return value if value > 0 else default

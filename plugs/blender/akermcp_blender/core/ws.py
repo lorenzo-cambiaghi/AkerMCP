@@ -14,6 +14,16 @@ _GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 MAX_MESSAGE = 64 * 1024 * 1024
 
 
+def mask_payload(payload, mask):
+    """The payload XORed with the 4-byte mask, repeated: as one big integer, in C, not a byte at a time in Python (a
+    2 MB screenshot took half a second on the editor's main thread)."""
+    length = len(payload)
+    if length == 0:
+        return b""
+    key = (mask * (length // 4 + 1))[:length]
+    return (int.from_bytes(payload, "big") ^ int.from_bytes(key, "big")).to_bytes(length, "big")
+
+
 class WebSocketError(Exception):
     pass
 
@@ -83,24 +93,31 @@ class WebSocket:
         return status, reason, headers
 
     def _refusal_body(self, headers):
-        # The bridge says why in a short body; a second at most, then whatever came.
+        # The bridge says why in a short body: by its Content-Length, or up to the close it announces without one. A
+        # second at most, 4 KB at most, then whatever came.
         try:
-            length = min(int(headers.get("content-length", "0")), 4096)
+            declared = headers.get("content-length")
+            length = min(int(declared), 4096) if declared is not None else 4096
             self._sock.settimeout(1.0)
             while len(self._buffer) < length:
                 chunk = self._sock.recv(4096)
                 if not chunk:
                     break
                 self._buffer += chunk
-            return bytes(self._buffer[:length]).decode("utf-8", "replace").strip()
         except (OSError, ValueError):
-            return ""
+            pass
+        return bytes(self._buffer[:4096]).decode("utf-8", "replace").strip()
+
+    def settimeout(self, seconds):
+        """A limit on each read (None: none). The plug uses it for the hello's answer."""
+        self._sock.settimeout(seconds)
 
     # ---- frames ------------------------------------------------------------------------------------------------------
 
     def _read_exact(self, count):
         while len(self._buffer) < count:
-            chunk = self._sock.recv(max(65536, count - len(self._buffer)))
+            # A megabyte a read at most: a 64 MB frame header must not size one buffer for it before a byte came.
+            chunk = self._sock.recv(min(1 << 20, max(65536, count - len(self._buffer))))
             if not chunk:
                 raise ConnectionError("the connection was closed")
             self._buffer += chunk
@@ -173,16 +190,14 @@ class WebSocket:
             header += struct.pack(">Q", length)
         mask = os.urandom(4)
         header += mask
-        masked = bytearray(payload)
-        for i in range(length):
-            masked[i] ^= mask[i & 3]
+        masked = mask_payload(payload, mask)
         with self._send_lock:
             if self.closed:
                 if ignore_errors:
                     return
                 raise ConnectionError("the connection is closed")
             try:
-                self._sock.sendall(bytes(header) + bytes(masked))
+                self._sock.sendall(bytes(header) + masked)
             except OSError:
                 # A frame half-sent leaves the stream unreadable: the connection is over.
                 self._shutdown()
@@ -190,7 +205,18 @@ class WebSocket:
                     raise ConnectionError("the connection was lost while sending")
 
     def close(self, code=1000):
-        self._send_frame(0x8, struct.pack(">H", code), ignore_errors=True)
+        # The Close frame only if nothing else is being sent: a send blocked on a full socket holds the lock, and
+        # waiting for it would hold close() too. Shutting the socket down is what ends that send.
+        if self._send_lock.acquire(timeout=1.0):
+            try:
+                if not self.closed:
+                    payload = struct.pack(">H", code)
+                    mask = os.urandom(4)
+                    self._sock.sendall(bytes([0x88, 0x80 | len(payload)]) + mask + mask_payload(payload, mask))
+            except OSError:
+                pass
+            finally:
+                self._send_lock.release()
         self._shutdown()
 
     def _shutdown(self):

@@ -20,7 +20,12 @@ const files = readdirSync(source).filter((f) => f.endsWith('.py')).sort();
 let differences = 0;
 let checked = 0;
 for (const copy of copies) {
-  if (!existsSync(dirname(copy))) continue; // a plug this tree does not have
+  if (!existsSync(dirname(copy))) {
+    // A plug renamed or gone would otherwise shrink what --check checks, silently.
+    differences++;
+    console.log(`no plug at ${dirname(copy)}: the list in tools/sync-python-core.mjs is out of date`);
+    continue;
+  }
   checked++;
   const present = existsSync(copy) ? readdirSync(copy).filter((f) => f.endsWith('.py')).sort() : [];
   for (const file of files) {

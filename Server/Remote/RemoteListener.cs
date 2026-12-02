@@ -108,7 +108,10 @@ namespace AkerMcp.Server.Remote
             {
                 // The why quotes what the caller sent (its Origin): no control character of it reaches the console.
                 OnRefused?.Invoke(new string(r.why.Select(ch => char.IsControl(ch) ? '?' : ch).ToArray()));
-                await Respond(stream, $"HTTP/1.1 {r.status} {r.reason}\r\nContent-Type: text/plain\r\nConnection: close\r\n\r\n{r.why}\r\n").ConfigureAwait(false);
+                // Its length said (Respond writes ASCII: one byte a character): a client that reads a body by its
+                // Content-Length, as the Python plugs did, read none and lost the why.
+                var body = r.why + "\r\n";
+                await Respond(stream, $"HTTP/1.1 {r.status} {r.reason}\r\nContent-Type: text/plain\r\nContent-Length: {body.Length}\r\nConnection: close\r\n\r\n{body}").ConfigureAwait(false);
                 client.Dispose();
                 return;
             }
