@@ -159,6 +159,48 @@ const gone = await call('query', { name_pattern: 'Ball' });
 check('create under a parent, and delete', !created.error && ball.text.includes('/Cube/Ball') && !deleted.error && !gone.text.includes('/Cube/Ball'),
   [created.text, ball.text, deleted.text, gone.text].join(' | '));
 
+// 'visible' is the outliner's eye open, the opposite of 'hide'.
+const visibleBefore = json((await call('get_property', { object_path: '/Camera', property_path: 'visible' })).text)?.value;
+await call('set_property', { object_path: '/Camera', property_path: 'visible', value: false });
+const hiddenNow = json((await call('get_property', { object_path: '/Camera', property_path: 'hide' })).text)?.value;
+await call('set_property', { object_path: '/Camera', property_path: 'visible', value: true });
+const visibleAgain = json((await call('get_property', { object_path: '/Camera', property_path: 'visible' })).text)?.value;
+check('visible is the eye open: true on a visible object, false hides it, true shows it again',
+  visibleBefore === true && hiddenNow === true && visibleAgain === true, JSON.stringify({ visibleBefore, hiddenNow, visibleAgain }));
+
+// A boolean array takes booleans, not floats; a float where a boolean goes is refused, said.
+const locked = await call('set_property', { object_path: '/Cube', property_path: 'lock_location', value: [true, false, true] });
+const lock = json((await call('get_property', { object_path: '/Cube', property_path: 'lock_location' })).text)?.value;
+const notBool = await call('set_property', { object_path: '/Cube', property_path: 'lock_location', value: [1.5, 0, 0] });
+check('set_property: a boolean array (lock_location) written as booleans, a number in it refused',
+  !locked.error && JSON.stringify(lock) === JSON.stringify([true, false, true]) && notBool.error && /true or false/.test(notBool.text),
+  [locked.text, JSON.stringify(lock), notBool.text].join(' | '));
+
+// The scene's output an EXR (which the server does not decode; a JPEG it would): the capture is still a PNG, and the
+// scene's format is left as it was.
+await call('execute', { code: "C.scene.render.image_settings.file_format = 'OPEN_EXR'" });
+const jpegScene = await call('take_screenshot', {});
+const formatAfter = json((await call('execute', { code: 'C.scene.render.image_settings.file_format' })).text)?.returnValue;
+check("take_screenshot with the scene's output set to EXR: a picture, and the scene's format put back",
+  !jpegScene.error && jpegScene.images.length === 1 && formatAfter === 'OPEN_EXR', jpegScene.text + ' | ' + formatAfter);
+
+if (gui) {
+  // create and delete are steps of Blender's undo, as by hand: one undo takes the sphere back away, and only it. (A
+  // create that pushed no step would be undone with the set_property before it: x would go back too.)
+  await call('set_property', { object_path: '/Cube', property_path: 'location.x', value: 7 });
+  await call('create', { type: 'Sphere', name: 'Undone' });
+  const there = (await call('query', { name_pattern: 'Undone' })).text;
+  const undoCode = [
+    'w = C.window_manager.windows[0]',
+    'with C.temp_override(window=w, area=w.screen.areas[0]):',
+    '    bpy.ops.ed.undo()',
+    "f\"{'Undone' in D.objects} {D.objects['Cube'].location.x:.1f}\"",
+  ].join('\n');
+  const undo = json((await call('execute', { code: undoCode })).text);
+  check("create is a step of Blender's undo: one undo removes what it made, and only that",
+    there.includes('/Undone') && undo?.success === true && undo.returnValue === 'False 7.0', there + ' | ' + JSON.stringify(undo));
+}
+
 await call('select', { object_path: '/Camera' });
 const selection = await call('get_selection');
 check('select and get_selection', selection.text.includes('/Camera'), selection.text);

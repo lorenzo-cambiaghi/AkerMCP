@@ -128,11 +128,11 @@ def from_json(value, current, owner=None, name=None):
             if unknown:
                 raise RequestError(f"'{name}' takes {', '.join(components)}; not {', '.join(unknown)}")
             lowered = {k.lower(): v for k, v in value.items()}
-            return [float(lowered[c]) if c in lowered else float(current[i]) for i, c in enumerate(components)]
+            return [_as_element(lowered[c], current[i], name) if c in lowered else current[i] for i, c in enumerate(components)]
         if isinstance(value, (list, tuple)):
             if len(value) != len(current):
                 raise RequestError(f"'{name}' has {len(current)} components, not {len(value)}")
-            return [float(v) for v in value]
+            return [_as_element(v, current[i], name) for i, v in enumerate(value)]
         raise RequestError(f"'{name}' is written as an object ({', '.join(components)}) or a list")
     if owner is not None and name is not None:
         prop = owner.bl_rna.properties.get(name)
@@ -148,6 +148,22 @@ def from_json(value, current, owner=None, name=None):
     if isinstance(current, float) and isinstance(value, (int, float)) and not isinstance(value, bool):
         return float(value)
     return value
+
+
+def _as_element(value, current, name):
+    """One element as the array holds them: a boolean array (lock_location, use_axis) takes booleans, an integer array
+    integers, the rest floats. Every element used to be made a float, which Blender refuses for the first two."""
+    if isinstance(current, bool):
+        if not isinstance(value, bool):
+            raise RequestError(f"'{name}' holds true or false, not {value!r}")
+        return value
+    if isinstance(current, int):
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or float(value) != int(value):
+            raise RequestError(f"'{name}' holds whole numbers, not {value!r}")
+        return int(value)
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RequestError(f"'{name}' holds numbers, not {value!r}")
+    return float(value)
 
 
 def _is_array(value):
@@ -171,7 +187,10 @@ def _is_color(owner, name):
 # Blender's own RNA: 'location.z', 'modifiers.Subdivision.levels', 'material.base_color', 'data.lens'.
 # ---------------------------------------------------------------------------------------------------------------------
 
-_ALIASES = {"position": "location", "rotation": "rotation_euler", "material": "active_material", "visible": "hide"}
+_ALIASES = {"position": "location", "rotation": "rotation_euler", "material": "active_material"}
+# What the eye in the outliner sets (hide_get/hide_set), as two properties: 'hide', and its opposite 'visible'. The alias
+# used to send 'visible' to 'hide' as it was: visible read false on a visible object, and setting it true hid it.
+_HIDE_PROPERTIES = ("hide", "visible")
 _PRINCIPLED = {
     "base_color": "Base Color", "metallic": "Metallic", "roughness": "Roughness", "alpha": "Alpha",
     "emission_color": "Emission Color", "emission_strength": "Emission Strength", "ior": "IOR",
@@ -185,13 +204,6 @@ def _principled(material):
         if node.type == "BSDF_PRINCIPLED":
             return node
     return None
-
-
-class _Hidden:
-    """'hide' on an object: what the eye in the outliner sets (hide_get/hide_set), as a property."""
-
-    def __init__(self, obj):
-        self.obj = obj
 
 
 def _step(target, segment, obj):
@@ -237,8 +249,8 @@ def resolve(obj, dotted):
 
 def read(obj, dotted):
     owner, name = resolve(obj, dotted)
-    if owner is obj and name == "hide":
-        return obj.hide_get()
+    if owner is obj and name in _HIDE_PROPERTIES:
+        return obj.hide_get() == (name == "hide")
     if isinstance(owner, bpy.types.bpy_prop_collection):
         return _step(owner, name, obj)
     if _is_array(owner) and name in _CHANNELS + _AXES:
@@ -251,8 +263,10 @@ def read(obj, dotted):
 
 def write(obj, dotted, value):
     owner, name = resolve(obj, dotted)
-    if owner is obj and name == "hide":
-        obj.hide_set(bool(value))
+    if owner is obj and name in _HIDE_PROPERTIES:
+        if not isinstance(value, bool):
+            raise RequestError(f"'{name}' is true or false")
+        obj.hide_set(value if name == "hide" else not value)
         return
     if _is_array(owner) and name in _CHANNELS + _AXES:
         index = (_CHANNELS if name in _CHANNELS else _AXES).index(name)
@@ -357,6 +371,9 @@ _METHODS = [
 def _export_path(path, extension):
     if not isinstance(path, str) or not path.strip():
         raise RequestError("export needs a file path")
+    path = path.strip()
+    if path.startswith("//"):
+        path = path[2:]  # Blender's own spelling of "relative to the .blend"
     if not os.path.isabs(path):
         if not bpy.data.filepath:
             raise RequestError("a relative path is relative to the .blend file, and this one is not saved: give an absolute path")
@@ -607,36 +624,45 @@ def _view3d():
     return None
 
 
-def _read_and_remove(path):
+def capture(view):
+    fd, path = tempfile.mkstemp(prefix="akermcp-", suffix=".png")
+    os.close(fd)
     try:
+        target = _view3d() if view == "scene" else None
+        if target is not None:
+            window, area, region = target
+            with bpy.context.temp_override(window=window, area=area, region=region):
+                bpy.ops.render.opengl(write_still=False, view_context=True)
+        else:
+            if _scene().camera is None:
+                raise RequestError("The scene has no camera to render the game view from: add one, or set scene.camera")
+            _render_camera()
+        image = bpy.data.images.get("Render Result")
+        if image is None:
+            raise RequestError("Blender rendered no image")
+        _save_png(image, path)
         with open(path, "rb") as f:
-            return f.read()
+            data = f.read()
     finally:
         try:
             os.remove(path)
         except OSError:
             pass
+    return {"mime": "image/png", "data": base64.b64encode(data).decode("ascii")}
 
 
-def capture(view):
-    fd, path = tempfile.mkstemp(prefix="akermcp-", suffix=".png")
-    os.close(fd)
-    target = _view3d() if view == "scene" else None
-    if target is not None:
-        window, area, region = target
-        with bpy.context.temp_override(window=window, area=area, region=region):
-            bpy.ops.render.opengl(write_still=False, view_context=True)
-    else:
-        if _scene().camera is None:
-            os.remove(path)
-            raise RequestError("The scene has no camera to render the game view from: add one, or set scene.camera")
-        _render_camera()
-    image = bpy.data.images.get("Render Result")
-    if image is None:
-        os.remove(path)
-        raise RequestError("Blender rendered no image")
-    image.save_render(path)
-    return {"mime": "image/png", "data": base64.b64encode(_read_and_remove(path)).decode("ascii")}
+def _save_png(image, path):
+    """The render saved as a PNG, whatever the scene's output format (save_render writes that one: a JPEG or an EXR
+    labelled image/png, which the server could not decode). The scene's settings are put back after."""
+    settings = _scene().render.image_settings
+    saved = (settings.file_format, settings.color_mode, settings.color_depth)
+    try:
+        settings.file_format = "PNG"
+        settings.color_mode = "RGBA"
+        settings.color_depth = "8"
+        image.save_render(path)
+    finally:
+        settings.file_format, settings.color_mode, settings.color_depth = saved
 
 
 def _render_camera():
@@ -763,9 +789,13 @@ class BlenderEngine:
         if method == "scene.query":
             return query(p.get("type"), p.get("name"), p.get("tag"), p.get("max"), bool(p.get("includeInactive")))
         if method == "scene.create":
-            return create(p.get("type"), p.get("name"), p.get("parent"))
+            node = create(p.get("type"), p.get("name"), p.get("parent"))
+            self._undo_step(f"AkerMCP: create {node['path']}")
+            return node
         if method == "scene.delete":
-            return delete(object_at(p.get("path")), p.get("recursive") is not False)
+            deleted = delete(object_at(p.get("path")), p.get("recursive") is not False)
+            self._undo_step(f"AkerMCP: delete {p.get('path')}")
+            return deleted
         if method == "scene.count":
             return len(_scene().objects)
         if method == "node.properties":

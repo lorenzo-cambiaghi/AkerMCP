@@ -32,7 +32,11 @@ def _status_changed(status, error):
 def _tick():
     if _plug is None:
         return None  # the timer ends with the plug
-    _plug.update()
+    try:
+        _plug.update()
+    except Exception as e:
+        # An error out of a timer unregisters it for good (one while a .blend loads, say): said, and the timer goes on.
+        print(f"AkerMCP: {type(e).__name__}: {e}")
     return 0.01
 
 
