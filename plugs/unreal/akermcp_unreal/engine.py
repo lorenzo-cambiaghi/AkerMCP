@@ -172,22 +172,36 @@ def to_json(value, depth=0):
     return repr(value)
 
 
+def _member(value, current, name):
+    """A struct's member as the struct holds it: whole numbers for an integer one (a Color's channels), else a float."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        raise RequestError(f"'{name}' is a number, not {value!r}")
+    if isinstance(current, int):
+        if float(value) != int(value):
+            raise RequestError(f"'{name}' is a whole number, not {value!r}")
+        return int(value)
+    return float(value)
+
+
 def from_json(value, current, name):
     """A JSON value as the property it is written into would take it; a partial object keeps the other components."""
     fields = _fields_of(current)
     if fields is not None:
         if isinstance(value, dict):
-            lowered = {k.lower(): v for k, v in value.items()}
-            unknown = [k for k in lowered if k not in fields]
+            given = {k.lower(): v for k, v in value.items()}
+            unknown = [k for k in given if k not in fields]
             if unknown:
                 raise RequestError(f"'{name}' takes {', '.join(fields)}; not {', '.join(unknown)}")
-            result = type(current)()
-            for f in fields:
-                setattr(result, f, type(getattr(current, f))(lowered[f]) if f in lowered else getattr(current, f))
-            return result
-        if isinstance(value, (list, tuple)) and len(value) == len(fields):
-            return type(current)(*[type(getattr(current, f))(v) for f, v in zip(fields, value)])
-        raise RequestError(f"'{name}' is written as an object ({', '.join(fields)}) or a list of {len(fields)}")
+        elif isinstance(value, (list, tuple)) and len(value) == len(fields):
+            given = dict(zip(fields, value))
+        else:
+            raise RequestError(f"'{name}' is written as an object ({', '.join(fields)}) or a list of {len(fields)}")
+        # Member by member, by name. A struct's constructor takes its members in the struct's own order, which is not
+        # always the order they are named in: unreal.Color is (b, g, r, a), and a list given to it wrote red into blue.
+        result = type(current)()
+        for f in fields:
+            setattr(result, f, _member(given[f], getattr(current, f), f"{name}.{f}") if f in given else getattr(current, f))
+        return result
     if isinstance(current, unreal.EnumBase) and isinstance(value, str):
         member = getattr(type(current), value.upper(), None)
         if member is None:
@@ -321,7 +335,9 @@ def _copy(value):
 
 def write(actor, dotted, json_value):
     owner, prop, rest = _root(actor, _split(dotted))
-    owner.modify()  # before anything changes: the transaction keeps the value as it was
+    # Before anything changes: the transaction keeps the value as it was. The actor's own modify() takes its root
+    # component, and the transform with it, into the transaction (an undo of a move is checked by the e2e).
+    owner.modify()
     current = _copy(_get(owner, prop))
     if not rest:
         new = from_json(json_value, current, dotted)
@@ -427,9 +443,12 @@ def call(actor, method, args):
         material = unreal.load_asset(str(args[0])) if args else None
         if not isinstance(material, unreal.MaterialInterface):
             raise RequestError(f"No material at '{args[0] if args else ''}'")
+        index = args[1] if len(args) > 1 else 0
+        if isinstance(index, bool) or not isinstance(index, int) or index < 0:
+            raise RequestError(f"set_material's index is a material slot, 0 or more; not {index!r}")
         component = _mesh_component(actor)
         component.modify()
-        component.set_material(int(args[1]) if len(args) > 1 else 0, material)
+        component.set_material(index, material)
         return material.get_path_name()
     if method == "look_at":
         target = from_json(args[0] if args else None, unreal.Vector(), "target")
@@ -438,9 +457,11 @@ def call(actor, method, args):
         actor.set_actor_rotation(rotation, True)
         return None
     if method == "add_tag":
+        if not args or not isinstance(args[0], str) or not args[0].strip():
+            raise RequestError("add_tag takes the tag, a non-empty string")
         actor.modify()
         tags = list(actor.get_editor_property("tags"))
-        tags.append(unreal.Name(str(args[0]) if args else ""))
+        tags.append(unreal.Name(args[0].strip()))
         actor.set_editor_property("tags", tags)
         return None
     if method.startswith("_") or not callable(getattr(actor, method, None)):
@@ -537,9 +558,14 @@ def capture(view):
     folder = tempfile.mkdtemp(prefix="akermcp-unreal-")
     path = os.path.join(folder, "shot.png")
     # 'game' hides the editor's gizmos (the game view of the viewport; in Play In Editor, the game itself); 'scene' keeps them.
-    task = unreal.AutomationLibrary.take_high_res_screenshot(1280, 720, path, None, False, False,
-                                                             unreal.ComparisonTolerance.LOW, "", 0.0, view == "game")
+    try:
+        task = unreal.AutomationLibrary.take_high_res_screenshot(1280, 720, path, None, False, False,
+                                                                 unreal.ComparisonTolerance.LOW, "", 0.0, view == "game")
+    except Exception:
+        _remove(folder)
+        raise
     if task is None or not task.is_valid_task():
+        _remove(folder)
         raise RequestError("The editor took no screenshot: no level viewport is open")
     last_size = [-1]
 
@@ -550,17 +576,18 @@ def capture(view):
         if size == 0 or size != last_size[0]:
             last_size[0] = size  # written in pieces: the file is read once two polls agree on its size
             return Deferred.PENDING
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-        finally:
-            _remove(folder)
+        with open(path, "rb") as f:
+            data = f.read()
         return {"mime": "image/png", "data": base64.b64encode(data).decode("ascii")}
 
-    return Deferred(poll, timeout_s=18.0, timeout_message="the level viewport's screenshot did not come within 18 s")
+    # The folder goes with the request, whatever its end: answered, failed, timed out, or its connection gone.
+    return Deferred(poll, timeout_s=18.0, timeout_message="the level viewport's screenshot did not come within 18 s",
+                    cleanup=lambda: _remove(folder))
 
 
 def _remove(folder):
+    if not os.path.isdir(folder):
+        return
     for name in os.listdir(folder):
         try:
             os.remove(os.path.join(folder, name))
@@ -583,6 +610,8 @@ class Playback:
 
     def __init__(self):
         self.frames = 0
+        self.session = 0  # one more at each Play In Editor that starts, from enter_play or the editor's own Play button
+        self._was_playing = False
         self.last_tick = time.monotonic()
         self.fps = 0.0
 
@@ -593,6 +622,13 @@ class Playback:
         if delta > 0:
             self.fps = 0.9 * self.fps + 0.1 / delta if self.fps else 1.0 / delta
         world = game_world()
+        if (world is not None) != self._was_playing:
+            self._was_playing = world is not None
+            if world is not None:
+                # A new game: its frames from zero. Only enter_play used to reset them, and a Play In Editor started from
+                # the editor's toolbar counted on from the last one.
+                self.frames = 0
+                self.session += 1
         if world is not None and not unreal.GameplayStatics.is_game_paused(world):
             self.frames += 1
 
@@ -629,9 +665,14 @@ class Playback:
         world = self._world()
         frames = max(1, int(frames))
         until = self.frames + frames
+        session = self.session
         unreal.GameplayStatics.set_game_paused(world, False)
 
         def poll():
+            # The game ended (or ended and started again) before the count: its world is gone, and the answer is now,
+            # not at the timeout, with the dead world left alone.
+            if self.session != session or game_world() is None:
+                raise RequestError(f"Play In Editor ended before the game ran {frames} frames")
             if self.frames < until:
                 return Deferred.PENDING
             unreal.GameplayStatics.set_game_paused(world, True)

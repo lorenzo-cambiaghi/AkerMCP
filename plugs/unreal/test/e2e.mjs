@@ -148,6 +148,25 @@ const restored = await call('query', { name_pattern: 'Probe' });
 check('each change is one step of the editor\'s undo: a renamed actor is named back by one undo', renamed.text.includes('/Renamed') && restored.text.includes('/Probe'),
   [renamed.text, restored.text].join(' | '));
 
+// A move too: the transform is the root component's, and the transaction must hold it, not only the actor.
+const placed = json((await call('get_property', { object_path: '/Probe', property_path: 'location' })).text)?.value;
+await call('set_property', { object_path: '/Probe', property_path: 'location.x', value: 900 });
+const moved = json((await call('get_property', { object_path: '/Probe', property_path: 'location' })).text)?.value;
+await call('sample_state', { probes: { undo: "unreal.SystemLibrary.execute_console_command(editor_world(), 'TRANSACTION UNDO')" } });
+const unmoved = json((await call('get_property', { object_path: '/Probe', property_path: 'location' })).text)?.value;
+check('a move is one step of the undo too: one undo puts the actor back where it was',
+  moved?.x === 900 && unmoved?.x === placed?.x && placed?.x !== 900, JSON.stringify({ placed, moved, unmoved }));
+
+// A Color given as a list: r, g, b, a in that order, whatever the order of the struct's own constructor (b, g, r, a).
+const lamp = await call('create', { type: 'Light', name: 'Lamp' });
+const colorSet = await call('set_property', { object_path: '/Lamp', property_path: 'PointLightComponent.light_color', value: [255, 0, 0, 255] });
+const lampColor = json((await call('get_property', { object_path: '/Lamp', property_path: 'PointLightComponent.light_color' })).text)?.value;
+const halfChannel = await call('set_property', { object_path: '/Lamp', property_path: 'PointLightComponent.light_color', value: [0.5, 0, 0, 255] });
+check('set_property: a Color as a list is r, g, b, a; a channel that is not a whole number is refused',
+  !lamp.error && !colorSet.error && lampColor?.r === 255 && lampColor?.b === 0 && halfChannel.error && /whole number/.test(halfChannel.text),
+  [lamp.text, colorSet.text, JSON.stringify(lampColor), halfChannel.text].join(' | '));
+await call('delete', { object_path: '/Lamp' });
+
 // ---- execute and probes -------------------------------------------------------------------------------------------
 const exec = json((await call('execute', { code: "a = find('/Probe')\nprint('found', a.get_actor_label())\nlen(actors())" })).text);
 check('execute: Python with unreal, its last expression returned and its print in the output', exec?.success === true && Number(exec.returnValue) > 1 && /found Probe/.test(exec.output), JSON.stringify(exec));
@@ -198,6 +217,30 @@ check('take_screenshot during Play In Editor', !pieShot.error && pieShot.images.
 if (shots && pieShot.images[0]) writeFileSync(join(shots, 'unreal-pie.jpg'), Buffer.from(pieShot.images[0].data, 'base64'));
 const exited = stateIn((await call('exit_play')).text);
 check('exit_play ends Play In Editor', exited?.isPlaying === false, JSON.stringify(exited));
+
+// A Play In Editor started from the editor's own Play button (here, the same request a script makes) counts its frames
+// from zero, not on from the last game's.
+const counted = stepped?.frameCount ?? 0;
+await call('sample_state', { probes: { play: 'unreal.get_editor_subsystem(unreal.LevelEditorSubsystem).editor_request_begin_play()' } });
+let fromUi = null;
+for (let i = 0; i < 60 && !fromUi?.isPlaying; i++) { await sleep(250); fromUi = json((await call('get_play_state')).text); }
+const fromUiPaused = json((await call('set_play_pause', { paused: true })).text);
+check('a Play In Editor started from the editor counts its frames from zero',
+  fromUi?.isPlaying === true && fromUiPaused?.frameCount < counted, JSON.stringify({ counted, fromUi, fromUiPaused }));
+
+// A step the game ends in the middle of (its Stop button, or the game quitting): answered when it ends, not at the step's
+// timeout. The server sends the engine one request at a time, so the end comes from inside the editor: a post-tick
+// callback ends Play In Editor 30 editor frames after it is registered.
+const ender = '(lambda le, box: box.append(unreal.register_slate_post_tick_callback(lambda dt: (box.__setitem__(0, box[0] + 1), ' +
+  'box[0] == 30 and (le.editor_request_end_play(), unreal.unregister_slate_post_tick_callback(box[1]))))))' +
+  '(unreal.get_editor_subsystem(unreal.LevelEditorSubsystem), [0])';
+const armed = json((await call('sample_state', { probes: { ender } })).text);
+const stepStarted = Date.now();
+const cut = await call('play_step', { frames: 600 });
+const cutAfter = Date.now() - stepStarted;
+if (armed?.samples?.[0]?.error) console.log(`  (the probe that ends the game: ${armed.samples[0].error})`);
+check('play_step cut short by the end of Play In Editor says so at once',
+  cut.error && /ended before/.test(cut.text) && cutAfter < 15_000, `${cutAfter} ms: ${cut.text}`);
 
 // ---- hierarchy, selection, console ---------------------------------------------------------------------------------
 const ball = await call('create', { type: 'Sphere', name: 'Ball', parent_path: '/Probe' });
