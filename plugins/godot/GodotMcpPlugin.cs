@@ -20,7 +20,6 @@ namespace AkerMcp.GodotAdapter
         public static GodotMcpPlugin Instance => _instance ??= new GodotMcpPlugin();
 
         public static bool IsRunning => _instance != null && _instance.Config.PipeName != null;
-        public string? CurrentPipeName => Config.PipeName;
 
         protected override ISceneGraph CreateSceneGraph()
         {

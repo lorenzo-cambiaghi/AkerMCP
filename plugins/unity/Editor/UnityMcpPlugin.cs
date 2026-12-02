@@ -34,7 +34,6 @@ namespace AkerMcp.Unity
         }
 
         public static bool IsRunning => _instance != null && _instance.Config.PipeName != null;
-        public string? CurrentPipeName => Config.PipeName;
 
         protected override ISceneGraph CreateSceneGraph()
         {

@@ -132,6 +132,12 @@ namespace AkerMcp.Client
             catch { return null; }
         }
 
+        /// <summary>
+        /// The pipe this editor answers on, or null while stopped. Config.PipeName stays set after Stop: Game Studio's
+        /// window, which keeps its plugin across a Stop, read it and showed "Running" with nothing listening.
+        /// </summary>
+        public string? CurrentPipeName => _running ? Config.PipeName : null;
+
         public void Stop()
         {
             if (!_running) return;

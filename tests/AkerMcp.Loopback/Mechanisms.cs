@@ -28,6 +28,7 @@ namespace AkerMcp.Loopback
             Resolver(check);
             SharedTwins(check);
             Deadlines(check);
+            BuildOutputs(check);
             ConfigPatching(check);
             await ConnectPanelChecks(check);
             await ErrorsReachTheCaller(call, check);
@@ -121,6 +122,14 @@ namespace AkerMcp.Loopback
                 File.SetLastWriteTimeUtc(fresh.ConfigPath, DateTime.UtcNow.AddMinutes(1));
                 var changed = panel.RescanIfChanged();
                 check("panel: the configs are read again only when a file's timestamp moves", !unchanged && changed, $"unchanged {unchanged}, changed {changed}");
+
+                // The profile changed in the editor's settings, no file touched: the rows are read again, and Apply is due.
+                profile = "full";
+                var profileSeen = panel.RescanIfChanged();
+                check("panel: a profile changed in the editor is a change: the rows are read again and offer Apply",
+                    profileSeen && Row("older").Action == RowAction.Apply, $"seen {profileSeen}, {Row("older").Action}");
+                profile = "standard";
+                panel.Rescan();
 
                 var failing = new ConnectPanel("9.8.8", () => "standard", () => new[] { fresh },
                     (u, d, p, c) => throw new System.Net.Http.HttpRequestException("no network here"));
@@ -249,6 +258,18 @@ namespace AkerMcp.Loopback
                 nested == "sharedMaterial.color" && indexed == "sharedMaterials[0].color", nested + " / " + indexed);
             var unresolved = SharedMembers.ToSharedPath(typeof(TestRenderer), "nosuch.material");
             check("a path that stops resolving is left to the resolver to report", unresolved == "nosuch.material", unresolved);
+        }
+
+        // ---- what MSBuild says it built: the game enter_play starts in Stride ----
+        private static void BuildOutputs(Action<string, bool, string?> check)
+        {
+            const string game = @"C:\Games\My Game\Bin\Windows\Debug\My Game.Windows.dll";
+            var output = "  My Game -> " + @"C:\Games\My Game\Bin\My Game.dll" + "\r\n"
+                + "  My Game.Windows -> " + game + "\r\n"
+                + "Build succeeded.\r\n";
+            var found = AkerMcp.Client.BuildOutput.AssembliesOf(output, "my game.windows");
+            check("build output: a project whose name has spaces is found, its own line only, the path whole",
+                found.Count == 1 && found[0] == game, string.Join(" | ", found));
         }
 
         // ---- EngineConnection: the deadline follows timeout_ms all the way up ----

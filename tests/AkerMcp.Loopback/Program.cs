@@ -1193,9 +1193,14 @@ namespace AkerMcp.Loopback
             reg.PlaySettleTimeout = TimeSpan.FromSeconds(8);
 
             // Reconnect: simulate a plugin restart (Unity domain reload) — the retry loop reconnects.
+            var pipeWhileRunning = fake.CurrentPipeName;
             fake.Stop();
             await Task.Delay(500);
             Check("disconnected after plugin stop", !engine.IsConnected);
+            // A window that keeps its plugin across a Stop (Game Studio's) reads the pipe name for its status: null once
+            // stopped. It stayed set, and the window said "Running" with nothing listening.
+            Check("the plugin's pipe name while it runs, none once stopped",
+                pipeWhileRunning != null && fake.CurrentPipeName == null, $"{pipeWhileRunning} -> {fake.CurrentPipeName}");
             fake.Start();
             var reconnected = await engine.WaitForConnection(10_000, cts.Token);
             Check("reconnected after plugin restart", reconnected);

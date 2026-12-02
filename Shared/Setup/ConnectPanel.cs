@@ -109,7 +109,10 @@ namespace AkerMcp.Shared.Setup
             }).ToList();
         }
 
-        /// <summary>Reads the configs again only when a file appeared, went, or was written since: a stat each, no parsing.</summary>
+        /// <summary>
+        /// Reads the configs again only when a file appeared, went, or was written since (a stat each, no parsing), or the
+        /// profile changed.
+        /// </summary>
         public bool RescanIfChanged()
         {
             if (Signature(_clients()) == _signature) return false;
@@ -277,9 +280,14 @@ namespace AkerMcp.Shared.Setup
             }
         }
 
-        private static string Signature(IEnumerable<AiClientDefinition> clients)
+        /// <summary>
+        /// What the rows depend on that can change under them: each config's timestamp, and the profile. A profile changed
+        /// in the editor's settings left every row offering what it offered before (Disconnect where Apply was due) until
+        /// a config file happened to change.
+        /// </summary>
+        private string Signature(IEnumerable<AiClientDefinition> clients)
         {
-            var sb = new StringBuilder();
+            var sb = new StringBuilder(_profile()).Append('#');
             foreach (var c in clients)
             {
                 try { sb.Append(File.Exists(c.ConfigPath) ? File.GetLastWriteTimeUtc(c.ConfigPath).Ticks.ToString() : "-"); }
