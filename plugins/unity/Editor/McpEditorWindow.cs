@@ -223,8 +223,10 @@ namespace AkerMcp.Unity.Editor
                 var target = e.Target == null ? "" : "  " + (e.Target.Length > 48 ? e.Target.Substring(0, 48) + "..." : e.Target);
                 var line = $"{e.StartedUtc.ToLocalTime():HH:mm:ss}  {e.Method}{target}{(e.Count > 1 ? $"  ×{e.Count}" : "")}  {e.ElapsedMs} ms";
                 var outcome = e.Succeeded ? "" : e.Declined ? "  declined" : "  failed";
+                // MinWidth(0): a long line is cut at the window's edge. Its own width would widen the scroll view, and a
+                // narrow window would push the clients' buttons out of sight behind a horizontal scroll.
                 GUILayout.Label(new GUIContent(line + outcome, e.Error ?? e.Target ?? line),
-                    e.Succeeded ? EditorStyles.miniLabel : _warnStyle);
+                    e.Succeeded ? EditorStyles.miniLabel : _warnStyle, GUILayout.MinWidth(0));
             }
         }
 
@@ -452,7 +454,8 @@ namespace AkerMcp.Unity.Editor
         private void SetProfile(string profile)
         {
             EditorPrefs.SetString(ProfilePref, profile);
-            _panel.RescanIfChanged(); // the rows' Apply depends on it: now, not at the next second's check
+            // The rows' Apply depends on it: now, not at the next second's check.
+            if (_panel.RescanIfChanged()) Repaint();
         }
 
         private void DrawAdvanced()
