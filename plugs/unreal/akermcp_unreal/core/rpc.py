@@ -76,6 +76,7 @@ class Plug:
     """
 
     HELLO_TIMEOUT = 10.0
+    STOP_WAIT = 2.0  # how long stop() waits for the socket's thread to leave
 
     def __init__(self, url, engine, on_status=None):
         self.url = url
@@ -83,7 +84,11 @@ class Plug:
         self.status = "disconnected"
         self.error = None
         self._on_status = on_status
+        # The connection, the one still waiting for the hello's answer, and the run's stop change together, under this
+        # lock: stop() then closes whichever there is, and nothing is connected after it.
+        self._socket_lock = threading.Lock()
         self._socket = None
+        self._opening = None
         self._thread = None
         self._stop = threading.Event()
         self._inbox = queue.Queue()
@@ -91,6 +96,7 @@ class Plug:
         self._deferred = []
         self._stderr = None
         self._tee = None
+        self._tee_for = None  # the connection the stderr Tee was put in for
         self._log_lock = threading.Lock()
         self._logs_this_second = (0.0, 0, 0)
         self._updating = False
@@ -101,17 +107,21 @@ class Plug:
         if self._thread is not None and self._thread.is_alive():
             return
         self._hello = dict(self.engine.hello(), protocol=PROTOCOL)  # read here: the engine is not for the socket's thread
-        self._stop.clear()
-        self._thread = threading.Thread(target=self._run, name="AkerMCP plug", daemon=True)
+        # A stop of its own for each run: the thread of an earlier run, if still leaving (held in a connect), keeps its
+        # own, set, and does not come back to life with this one.
+        self._stop = threading.Event()
+        self._thread = threading.Thread(target=self._run, args=(self._stop,), name="AkerMCP plug", daemon=True)
         self._thread.start()
 
     def stop(self):
-        self._stop.set()
-        ws = self._socket
-        if ws is not None:
-            ws.close()
+        with self._socket_lock:
+            self._stop.set()
+            sockets = [ws for ws in (self._socket, self._opening) if ws is not None]
+            self._socket = None  # what is still in the inbox from it is not run
+        for ws in sockets:
+            ws.close()  # a hello the bridge is slow to answer does not hold the stop either
         if self._thread is not None:
-            self._thread.join(timeout=2.0)
+            self._thread.join(timeout=self.STOP_WAIT)
         self._thread = None
         self._uninstall_stderr()
         self._drop_deferred()
@@ -126,17 +136,26 @@ class Plug:
         if self._on_status is not None:
             self._inbox.put(("status", None, None))
 
+    def _thread_status(self, stop, status, error=None):
+        """A status from the socket's thread, unless its run was stopped: then stop() has said the last word, and a newer
+        run may be saying its own."""
+        with self._socket_lock:
+            if not stop.is_set():
+                self._set_status(status, error)
+
     # ---- the socket's thread ---------------------------------------------------------------------------------------
 
-    def _run(self):
+    def _run(self, stop):
         delay = 1.0
-        while not self._stop.is_set():
+        while not stop.is_set():
             ws = None
             try:
-                self._set_status("connecting")
+                self._thread_status(stop, "connecting")
                 ws = WebSocket(self.url)
-                if self._stop.is_set():
-                    break  # stopped while connecting: the bridge's one place is not taken
+                with self._socket_lock:
+                    if stop.is_set():
+                        break  # stopped while connecting: the bridge's one place is not taken
+                    self._opening = ws
                 ws.settimeout(self.HELLO_TIMEOUT)
                 ws.send_text(json.dumps({"jsonrpc": "2.0", "id": "hello", "method": "hello", "params": self._hello}))
                 text = ws.recv()
@@ -146,11 +165,15 @@ class Plug:
                 if refusal is not None:
                     raise WebSocketError(refusal)
                 ws.settimeout(None)
-                self._socket = ws
-                self._set_status("connected")
-                self._inbox.put(("connected", ws, None))
+                with self._socket_lock:
+                    self._opening = None
+                    if stop.is_set():
+                        break  # stopped while the answer came: not connected, not even for a moment
+                    self._socket = ws
+                    self._set_status("connected")
+                    self._inbox.put(("connected", ws, None))
                 delay = 1.0
-                while not self._stop.is_set():
+                while not stop.is_set():
                     text = ws.recv()
                     if text is None:
                         break
@@ -160,19 +183,22 @@ class Plug:
                         pass  # not JSON: nothing to answer
             except Refused as e:
                 # A wrong token or origin will not get better by itself; another plug on the bridge may go away.
-                self._set_status("refused", str(e))
+                self._thread_status(stop, "refused", str(e))
                 if e.status in (401, 403):
-                    self._stop.set()
+                    stop.set()
                     break
             except Exception as e:  # whatever the cause, the thread lives on and connects again
-                self._set_status("disconnected", f"{type(e).__name__}: {e}" if not isinstance(e, (OSError, WebSocketError)) else str(e))
+                self._thread_status(stop, "disconnected", f"{type(e).__name__}: {e}" if not isinstance(e, (OSError, WebSocketError)) else str(e))
             finally:
+                with self._socket_lock:
+                    if self._opening is ws:
+                        self._opening = None
+                    if self._socket is ws:
+                        self._socket = None
                 if ws is not None:
                     ws.close()
-                if self._socket is ws:
-                    self._socket = None
-                self._inbox.put(("disconnected", ws, None))
-            if self._stop.wait(delay):
+                    self._inbox.put(("disconnected", ws, None))  # none for a connect that failed: nothing was there
+            if stop.wait(delay):
                 break
             delay = min(delay * 2, 10.0)
 
@@ -195,10 +221,13 @@ class Plug:
                     kind, ws, message = self._inbox.get_nowait()
                 except queue.Empty:
                     break
+                # Of the connection they name only: a thread of a stopped run may say its own late, after a newer one.
                 if kind == "connected":
-                    self._install_stderr()
+                    if ws is self._socket:
+                        self._install_stderr(ws)
                 elif kind == "disconnected":
-                    self._uninstall_stderr()
+                    if ws is self._tee_for:
+                        self._uninstall_stderr()
                     self._drop_deferred(ws)
                 elif kind == "status" and self._on_status is not None:
                     self._on_status(self.status, self.error)
@@ -300,9 +329,10 @@ class Plug:
         self._send(ws, {"jsonrpc": "2.0", "method": "log", "params": {"level": level, "message": text}})
 
     # What the engine's Python prints on stderr (a script's traceback, an addon's error) is sent as errors too.
-    def _install_stderr(self):
+    def _install_stderr(self, ws=None):
         if self._tee is not None:
             return
+        self._tee_for = ws
         plug = self
 
         class Tee(io.TextIOBase):
@@ -340,7 +370,7 @@ class Plug:
         sys.stderr = self._tee
 
     def _uninstall_stderr(self):
-        tee, self._tee = self._tee, None
+        tee, self._tee, self._tee_for = self._tee, None, None
         if tee is None:
             return
         tee.detached = True
