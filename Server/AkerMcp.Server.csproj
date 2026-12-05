@@ -9,7 +9,7 @@
     <!-- The product version: the GitHub release tag and what the MCP handshake
          reports (see ServerVersion.cs). NOT the IPC protocol version, which
          AkerMcp.Shared and AkerMcp.Client are versioned by. -->
-    <Version>1.8.0</Version>
+    <Version>1.9.0</Version>
 
     <!-- .NET Global Tool packaging (`dotnet tool install -g AkerMcp.Server`) -->
     <PackAsTool>true</PackAsTool>
@@ -42,6 +42,8 @@
     <EmbeddedResource Include="..\docs\FluidR3-LICENSE.txt" LogicalName="FluidR3-LICENSE.txt" />
     <!-- The three.js plug, injected into the page by `aker-mcp three`: one source with the npm package's. -->
     <EmbeddedResource Include="..\plugs\three\src\plug.js" LogicalName="AkerMcp.Server.Remote.three-plug.js" />
+    <!-- The Blender Python plug, staged on demand by `aker-mcp blender` so no addon install is needed. -->
+    <EmbeddedResource Include="..\plugs\blender\akermcp_blender\**\*.py" LogicalName="AkerMcp.Server.Remote.Blender.%(RecursiveDir)%(Filename)%(Extension)" />
     <!-- Its own short README: the repository's has relative links and images, which nuget.org cannot show. -->
     <None Include="README.nuget.md" Pack="true" PackagePath="\README.md" />
   </ItemGroup>

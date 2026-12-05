@@ -10,7 +10,11 @@ namespace AkerMcp.Shared.Ipc
         // breaks one. The server compares only the major (EngineConnection.DescribeVersionSkew):
         // a plugin one minor behind speaks a subset, which is what "optional capability" has
         // meant here all along.
-        public const string ProtocolVersion = "1.8.0";
+        public const string ProtocolVersion = "1.9.0";
+        // 1.9.0: added IScreenCaptureWithOptions (per-capture render_engine, view_transform, resolution, samples,
+        //        camera, transparent, and Blender focus_object framing) and remote `scene_files` capability
+        //        (new_scene/open_scene/save_scene on bridged engines such as Blender). Additive: older peers ignore
+        //        the extra capture fields and answer NOT_SUPPORTED on scene_files.
         // 1.2.0: added windowTitlePrefix to GetWindowInfo payload (Mac fallback support)
         // 1.3.0: added platform/build methods (list_platforms, get/set_platform_settings,
         //        switch_build_target, build_player) backed by the optional IBuildManager

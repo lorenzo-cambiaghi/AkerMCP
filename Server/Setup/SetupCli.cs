@@ -67,6 +67,7 @@ namespace AkerMcp.Server.Setup
             Console.WriteLine("  aker-mcp doctor                             Check client configs, running editors and versions");
             Console.WriteLine("  aker-mcp cleanup [--dry-run] [--keep <v>]   Delete installed server versions no client config uses");
             Console.WriteLine("  aker-mcp remote [--port <n>]                Bridge an engine plug: JavaScript, Python, Lua, C++ (docs/remote.md)");
+            Console.WriteLine("  aker-mcp blender [--background] [--name X]  Launch Blender with the AkerMCP plug loaded (no addon install)");
             Console.WriteLine("  aker-mcp three <url> [--project <dir>]      Open a three.js app with the plug injected, nothing to install");
             Console.WriteLine("  aker-mcp --version");
             Console.WriteLine();
@@ -368,7 +369,12 @@ namespace AkerMcp.Server.Setup
                     Console.WriteLine($"       fix: aker-mcp setup --client {client.Id}" +
                                       (connection.Kind == ConnectionKind.Unreadable ? $" (after fixing {client.ConfigPath})" : ""));
                 if (connection.Kind == ConnectionKind.Installed && connection.ServerVersion != ServerVersion.Product)
-                    Console.WriteLine($"       this is server {connection.ServerVersion}; 'aker-mcp setup --client {client.Id}' switches it to {ServerVersion.Product}.");
+                {
+                    var missingRemote = Version.TryParse(connection.ServerVersion, out var cv) && cv < new Version(1, 8, 0);
+                    Console.WriteLine(
+                        $"       this is server {connection.ServerVersion}; 'aker-mcp setup --client {client.Id}' switches it to {ServerVersion.Product}."
+                        + (missingRemote ? " (Note: Blender/remote engines require v1.8.0+; v1.9.0 adds 'aker-mcp blender' and multi-agent routing.)" : ""));
+                }
 
                 if (status.ProjectEntries.Count > 0)
                 {
@@ -379,6 +385,25 @@ namespace AkerMcp.Server.Setup
             }
             if (installed == 0)
                 Console.WriteLine("  (no supported AI client found in the usual folders)");
+
+            Console.WriteLine();
+
+            Console.WriteLine("Blender:");
+            var blenders = Remote.BlenderLauncher.FindAll();
+            if (blenders.Count == 0)
+            {
+                Console.WriteLine("  [  ] Not detected. Install Blender 4.2+ or pass --blender <path> to 'aker-mcp blender'.");
+            }
+            else
+            {
+                for (int i = 0; i < blenders.Count; i++)
+                {
+                    var (label, path) = blenders[i];
+                    var suffix = i == 0 ? " (default)" : "";
+                    Console.WriteLine($"  [OK] {label}{suffix}: {path}");
+                }
+                Console.WriteLine("       launch headless: aker-mcp blender --background --name <label> [--blender 4.5|4.3|<path>]");
+            }
 
             Console.WriteLine();
 

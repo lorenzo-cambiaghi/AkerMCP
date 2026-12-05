@@ -10,10 +10,19 @@ using AkerMcp.Shared.Protocol;
 
 namespace AkerMcp.Server
 {
-    public partial class ToolRegistry
+    public partial class ToolRegistry : IDisposable
     {
         private readonly Dictionary<string, RegisteredTool> _tools = new Dictionary<string, RegisteredTool>();
-        private readonly EngineConnection _engine;
+        private readonly EngineConnection _primaryEngine;
+        private readonly EngineConnectionPool _pool;
+        private readonly AsyncLocal<EngineConnection?> _scopedEngine = new AsyncLocal<EngineConnection?>();
+        private EngineConnection _engine => _scopedEngine.Value ?? _primaryEngine;
+
+        // Tools that operate on the server/OS directly rather than targeting a specific engine instance.
+        private static readonly HashSet<string> NonEngineTools = new HashSet<string>(StringComparer.Ordinal)
+        {
+            "engine_status", "list_windows", "capture_window", "focus_window", "ui_action",
+        };
 
         /// <summary>The tool profile applied by <see cref="ApplyProfile"/>, or "full" before it runs.</summary>
         public string Profile { get; private set; } = "full";
@@ -43,7 +52,8 @@ namespace AkerMcp.Server
 
         public ToolRegistry(EngineConnection engine)
         {
-            _engine = engine;
+            _primaryEngine = engine;
+            _pool = new EngineConnectionPool(engine);
             _consent = new ConsentGate(engine);
             // A new plugin is a new policy, and a new window: neither the previous engine's
             // consent nor its screenshot nor its game window describes this one.
@@ -55,6 +65,8 @@ namespace AkerMcp.Server
             };
             RegisterBuiltinTools();
         }
+
+        public void Dispose() => _pool.Dispose();
 
         /// <summary>
         /// Keep only the tools a profile wants (see <see cref="ToolProfiles"/>). Registration
@@ -104,9 +116,27 @@ namespace AkerMcp.Server
 
             try
             {
-                // As it came: `?? default` turned a call without `arguments` into an Undefined element that
-                // claims a value, and every forwarded tool then failed on GetRawText.
-                return await tool.Handler(callParams.Arguments, ct).ConfigureAwait(false);
+                var callArgs = callParams.Arguments;
+                var needsEngine = tool.UsesEngine && !(callParams.Name == "add_primitive" && string.IsNullOrWhiteSpace(ReadString(callArgs, "id")));
+                if (!needsEngine)
+                    return await tool.Handler(callArgs, ct).ConfigureAwait(false);
+
+                var targetEngine = ReadString(callArgs, "engine");
+                var (resolved, resolveError) = await _pool.ResolveAsync(targetEngine, ct).ConfigureAwait(false);
+                if (resolved == null)
+                    return ToolResult.Error(resolveError ?? "No engine available.");
+
+                var cleanedArgs = targetEngine != null ? StripProperty(callArgs, "engine") : callArgs;
+                var previous = _scopedEngine.Value;
+                _scopedEngine.Value = resolved;
+                try
+                {
+                    return await tool.Handler(cleanedArgs, ct).ConfigureAwait(false);
+                }
+                finally
+                {
+                    _scopedEngine.Value = previous;
+                }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -363,7 +393,7 @@ namespace AkerMcp.Server
             if (!framed && args is JsonElement a && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("focus_object", out _))
                 return (null, "focus_object is empty: name the scene path of the object to frame (e.g. '/Player').");
             var method = framed ? IpcConstants.Methods.TakeFramedScreenshot : IpcConstants.Methods.TakeScreenshot;
-            var engineResult = await _engine.ForwardBinaryToolCall(method, args, ct);
+            var engineResult = await _engine.ForwardBinaryToolCall(method, args, ct, timeoutMs: 65_000);
 
             byte[]? rawImage = engineResult.Bytes;
 
@@ -556,17 +586,53 @@ namespace AkerMcp.Server
         private void Register(string name, JsonElement inputSchema,
             Func<JsonElement?, CancellationToken, Task<ToolResult>> handler)
         {
+            var usesEngine = !NonEngineTools.Contains(name);
+            var schema = StripSchemaTitles(inputSchema);
+            if (usesEngine)
+                schema = WithEngineProperty(schema);
             _tools[name] = new RegisteredTool
             {
+                UsesEngine = usesEngine,
                 Definition = new ToolDefinition
                 {
                     Name = name,
                     Description = ToolDocs.Describe(name),
-                    InputSchema = StripSchemaTitles(inputSchema),
+                    InputSchema = schema,
                     Annotations = ToolAnnotationTable.For(name)
                 },
                 Handler = handler
             };
+        }
+
+        private static JsonElement WithEngineProperty(JsonElement schema)
+        {
+            var node = System.Text.Json.Nodes.JsonNode.Parse(schema.GetRawText()) as System.Text.Json.Nodes.JsonObject;
+            if (node == null) return schema;
+            var props = node["properties"] as System.Text.Json.Nodes.JsonObject;
+            if (props == null)
+            {
+                props = new System.Text.Json.Nodes.JsonObject();
+                node["properties"] = props;
+            }
+            if (!props.ContainsKey("engine"))
+            {
+                props["engine"] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["type"] = "string",
+                    ["description"] = "Target engine (name, pid or label)",
+                };
+            }
+            return JsonSerializer.Deserialize<JsonElement>(node.ToJsonString());
+        }
+
+        private static JsonElement? StripProperty(JsonElement? args, string name)
+        {
+            if (args is not JsonElement a || a.ValueKind != JsonValueKind.Object) return args;
+            if (!a.TryGetProperty(name, out _)) return args;
+            var obj = System.Text.Json.Nodes.JsonNode.Parse(a.GetRawText()) as System.Text.Json.Nodes.JsonObject;
+            if (obj == null) return args;
+            obj.Remove(name);
+            return JsonSerializer.Deserialize<JsonElement>(obj.ToJsonString());
         }
 
         // Reads a numeric dimension as a rounded int, tolerating float JSON values.
@@ -613,6 +679,7 @@ namespace AkerMcp.Server
 
         private class RegisteredTool
         {
+            public bool UsesEngine { get; set; }
             public ToolDefinition Definition { get; set; } = null!;
             public Func<JsonElement?, CancellationToken, Task<ToolResult>> Handler { get; set; } = null!;
         }

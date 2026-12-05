@@ -50,10 +50,11 @@ namespace AkerMcp.Server
 
             ["take_screenshot"] =
                 "Screenshot of the editor as JPEG (max 1920 px, quality 85). view='game' (default) is " +
-                "what the player sees, 'scene' is the editor view with gizmos. focus_object (a scene path) frames " +
-                "that object in the Scene view for this one capture and puts the view back (Unity). Use it after visual " +
-                "changes (placement, materials, lighting, UI, spawned content), not for non-visual " +
-                "properties and not to check compilation.",
+                "what the player sees, 'scene' is the editor view with gizmos. focus_object frames " +
+                "that object for this capture and restores the view (Unity, Blender). On Blender, " +
+                "view_transform defaults to 'Standard' for accurate colour comparison against references " +
+                "(pass 'AgX', 'Filmic' or 'scene' to override), with optional render_engine, width, height, " +
+                "samples, camera and transparent.",
 
             // ---- scene: edit ---------------------------------------------------
             ["set_properties"] =
@@ -241,10 +242,10 @@ namespace AkerMcp.Server
 
             // ---- server and OS -------------------------------------------------
             ["engine_status"] =
-                "Which engine answers these tools, which others run, and optionally pin one: by engine name, " +
-                "or by pid or project to choose between two editors of one engine. A pin survives reconnects " +
-                "and the server stays disconnected rather than switching editors; AKER_MCP_ENGINE does the " +
-                "same. Call it when execute compiles fine but the engine's own types are missing.",
+                "Server version, supported engines, connected engine, and all running instances. " +
+                "In multi-agent or multi-engine sessions, pass the instance label or pid via the optional " +
+                "'engine' parameter on each tool call instead of mutating the global session pin. " +
+                "Passing 'engine' here sets the session default pin (empty string unpins).",
 
             ["list_windows"] =
                 "Visible top-level windows on the machine running the server: title, process name, " +

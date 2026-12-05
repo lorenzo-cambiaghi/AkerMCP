@@ -145,7 +145,10 @@ namespace AkerMcp.Loopback
             // 'standard' from 17,500 to 18,000 for the same tool, which left it 150 characters short of its ceiling.
             // Then 18,500 and 34,500 for search_assets (about 450 characters): finding a material or a prefab took an
             // execute script walking the asset database.
-            var budget = new Dictionary<string, int> { ["core"] = 10_000, ["standard"] = 18_500, ["full"] = 34_500 };
+            // In 1.9.0: +engine parameter on every engine-targeting tool (per-call multi-agent routing) and
+            // take_screenshot render overrides (view_transform, render_engine, width, height, samples, camera, transparent):
+            // 12,000 / 21,500 / 39,000.
+            var budget = new Dictionary<string, int> { ["core"] = 12_000, ["standard"] = 21_500, ["full"] = 39_000 };
             foreach (var profile in new[] { "core", "standard", "full" })
             {
                 var r2 = new ToolRegistry(engine);
@@ -1219,6 +1222,44 @@ namespace AkerMcp.Loopback
             var listed = Text(await Call(reg, "engine_status", new { }));
             Check("engine_status lists both engines",
                 listed.Contains("Loopback") && listed.Contains("Zebra"), listed);
+            Check("engine_status reports serverVersion, protocolVersion and supportedEngines (including Blender)",
+                listed.Contains($"\"serverVersion\":\"{ServerVersion.Product}\"")
+                && listed.Contains($"\"protocolVersion\":\"{IpcConstants.ProtocolVersion}\"")
+                && listed.Contains("\"Blender\""), listed);
+
+            // Multi-agent safety: with two engines running and no session pin, omitting `engine` refuses instead of guessing,
+            // while passing `engine` per call routes directly to each instance without mutating the session pin.
+            var ambiguous = await Call(reg, "query", new { name_pattern = "*" });
+            Check("with two engines running and no pin, omitting 'engine' fails instead of silently picking one",
+                ambiguous.IsError && Text(ambiguous).Contains("Multiple engines are running"), Text(ambiguous));
+            var toZebra = await Call(reg, "get_console_logs", new { engine = "ZebraGame", count = 5 });
+            var toLoopback = await Call(reg, "get_console_logs", new { engine = "LoopbackGame", count = 5 });
+            var afterPerCall = Text(await Call(reg, "engine_status", new { }));
+            Check("per-call 'engine' routes to each instance independently without mutating the session pin",
+                !toZebra.IsError && !toLoopback.IsError && afterPerCall.Contains("\"pinned\":null"),
+                $"{Text(toZebra)} | {Text(toLoopback)} | {afterPerCall}");
+            var unknownTarget = await Call(reg, "query", new { engine = "blender" });
+            Check("unknown per-call 'engine' reports server version and launch hint",
+                unknownTarget.IsError && Text(unknownTarget).Contains("aker-mcp blender"), Text(unknownTarget));
+
+            // Embedded Blender plug extraction: `aker-mcp blender` works from any binary without a git checkout.
+            var stageTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-blender-stage-" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                var boot = AkerMcp.Server.Remote.BlenderLauncher.StageEmbeddedPlug(stageTmp);
+                var pkg = System.IO.Path.GetDirectoryName(boot)!;
+                Check("embedded Blender plug stages bootstrap, plug, exporters, recorder and core",
+                    System.IO.File.Exists(boot)
+                    && System.IO.File.Exists(System.IO.Path.Combine(pkg, "plug.py"))
+                    && System.IO.File.Exists(System.IO.Path.Combine(pkg, "exporters.py"))
+                    && System.IO.File.Exists(System.IO.Path.Combine(pkg, "recorder.py"))
+                    && System.IO.File.Exists(System.IO.Path.Combine(pkg, "core", "rpc.py")),
+                    pkg);
+            }
+            finally
+            {
+                try { System.IO.Directory.Delete(stageTmp, true); } catch { }
+            }
 
             // The pin drops the live connection and reconnects once; when that attempt races the background retry loop the
             // answer is "the connection is still being made. Call engine_status again in a moment" — documented, and the

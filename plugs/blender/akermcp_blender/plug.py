@@ -13,8 +13,10 @@ import time
 import bpy
 import mathutils
 
+from . import exporters
 from .core import rpc, script
 from .core.rpc import RequestError
+from .recorder import SessionRecorder
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -96,12 +98,12 @@ def to_json(value, depth=0):
         return [to_json(item, depth + 1) for item in value[:50]] if depth < 2 else f"<{len(value)} items>"
     if isinstance(value, bpy.types.bpy_struct):
         return getattr(value, "name", None) or type(value).__name__
-    if hasattr(value, "__len__") and not isinstance(value, dict) and depth < 3:
+    if hasattr(value, "__len__") and not isinstance(value, dict) and depth < 6:
         try:
             return [to_json(v, depth + 1) for v in value]
         except TypeError:
             pass
-    if isinstance(value, dict) and depth < 3:
+    if isinstance(value, dict) and depth < 6:
         return {str(k): to_json(v, depth + 1) for k, v in value.items()}
     return repr(value)
 
@@ -336,8 +338,16 @@ def properties_of(obj):
     if obj.type in ("CAMERA", "LIGHT") and obj.data is not None:
         out += _simple_properties(obj.data, "data.")
     if obj.type == "MESH" and obj.data is not None:
-        out.append({"name": "data.vertices", "type": "count", "canRead": True, "canWrite": False, "value": len(obj.data.vertices)})
-        out.append({"name": "data.polygons", "type": "count", "canRead": True, "canWrite": False, "value": len(obj.data.polygons)})
+        stats = exporters.mesh_stats(obj)
+        if stats is not None:
+            out.append({"name": "data.vertices", "type": "count", "canRead": True, "canWrite": False, "value": stats["vertices"]})
+            out.append({"name": "data.polygons", "type": "count", "canRead": True, "canWrite": False, "value": stats["polygons"]})
+            out.append({"name": "data.triangles", "type": "count", "canRead": True, "canWrite": False, "value": stats["triangles"]})
+            out.append({"name": "data.uv_layers", "type": "list", "canRead": True, "canWrite": False, "value": stats["uv_layers"]})
+            out.append({"name": "data.color_attributes", "type": "list", "canRead": True, "canWrite": False, "value": stats["color_attributes"]})
+            out.append({"name": "bounds_min", "type": "vector3", "canRead": True, "canWrite": False, "value": stats["bounds_min"]})
+            out.append({"name": "bounds_max", "type": "vector3", "canRead": True, "canWrite": False, "value": stats["bounds_max"]})
+            out.append({"name": "has_unapplied_scale", "type": "boolean", "canRead": True, "canWrite": False, "value": stats["has_unapplied_scale"]})
     return out
 
 
@@ -356,10 +366,17 @@ def _p(name, kind, optional=False):
 
 
 _METHODS = [
-    {"name": "export_glb", "returnType": "string", "parameters": [_p("path", "string"), _p("include_children", "bool", True)]},
-    {"name": "export_fbx", "returnType": "string", "parameters": [_p("path", "string"), _p("include_children", "bool", True)]},
+    {"name": "export_glb", "returnType": "object", "parameters": [_p("path", "string"), _p("options", "object", True)]},
+    {"name": "export_fbx", "returnType": "object", "parameters": [_p("path", "string"), _p("options", "object", True)]},
+    {"name": "export_batch", "returnType": "object", "parameters": [_p("output_dir", "string"), _p("options", "object", True)]},
+    {"name": "export_script", "returnType": "object", "parameters": [_p("path", "string"), _p("options", "object", True)]},
+    {"name": "get_history", "returnType": "object", "parameters": []},
+    {"name": "clear_history", "returnType": "void", "parameters": []},
     {"name": "add_modifier", "returnType": "string", "parameters": [_p("type", "string"), _p("name", "string", True)]},
     {"name": "apply_modifier", "returnType": "void", "parameters": [_p("name", "string")]},
+    {"name": "apply_transforms", "returnType": "object", "parameters": [_p("location", "bool", True), _p("rotation", "bool", True), _p("scale", "bool", True)]},
+    {"name": "create_lod", "returnType": "object", "parameters": [_p("ratio", "float", True), _p("name", "string", True), _p("apply_existing", "bool", True)]},
+    {"name": "bake_textures", "returnType": "object", "parameters": [_p("output_dir", "string"), _p("options", "object", True)]},
     {"name": "assign_material", "returnType": "string", "parameters": [_p("name", "string"), _p("create", "bool", True)]},
     {"name": "shade_smooth", "returnType": "void", "parameters": []},
     {"name": "shade_flat", "returnType": "void", "parameters": []},
@@ -367,65 +384,93 @@ _METHODS = [
     {"name": "duplicate", "returnType": "string", "parameters": [_p("name", "string", True)]},
 ]
 
-
-def _export_path(path, extension):
-    if not isinstance(path, str) or not path.strip():
-        raise RequestError("export needs a file path")
-    path = path.strip()
-    if path.startswith("//"):
-        path = path[2:]  # Blender's own spelling of "relative to the .blend"
-    if not os.path.isabs(path):
-        if not bpy.data.filepath:
-            raise RequestError("a relative path is relative to the .blend file, and this one is not saved: give an absolute path")
-        path = bpy.path.abspath("//" + path)
-    if not path.lower().endswith(extension):
-        path += extension
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    return path
+_SCENE_METHODS = [
+    {"name": "export_batch", "returnType": "object", "parameters": [_p("output_dir", "string"), _p("options", "object", True)]},
+    {"name": "export_script", "returnType": "object", "parameters": [_p("path", "string"), _p("options", "object", True)]},
+    {"name": "get_history", "returnType": "object", "parameters": []},
+    {"name": "clear_history", "returnType": "void", "parameters": []},
+]
 
 
-@contextlib.contextmanager
-def _selected_only(objects):
-    """The objects selected (and the first active) for an exporter's use_selection, the user's selection put back."""
-    layer = bpy.context.view_layer
-    before = [o for o in _scene().objects if o.select_get()]
-    active = layer.objects.active
-    try:
-        for o in before:
-            o.select_set(False)
-        for o in objects:
-            o.select_set(True)
-        layer.objects.active = objects[0]
-        yield
-    finally:
-        for o in objects:
-            if o.name in _scene().objects:
-                o.select_set(False)
-        for o in before:
-            if o.name in _scene().objects:
-                o.select_set(True)
-        layer.objects.active = active
+def _is_virtual_scene(path):
+    return path == "/Scene" and bpy.data.objects.get("Scene") is None
 
 
-def _subtree(obj, include_children):
-    out = [obj]
-    if include_children:
-        out += [c for c in obj.children_recursive if _in_scene(c)]
-    return out
+def _scene_properties():
+    scene = _scene()
+    return [
+        {"name": "name", "type": "string", "canRead": True, "canWrite": False, "value": scene.name},
+        {"name": "filepath", "type": "string", "canRead": True, "canWrite": False, "value": bpy.data.filepath or ""},
+        {"name": "camera", "type": "Camera", "canRead": True, "canWrite": True, "value": path_of(scene.camera) if scene.camera else None},
+        {"name": "render.engine", "type": "enum", "canRead": True, "canWrite": True, "value": scene.render.engine},
+        {"name": "render.resolution_x", "type": "int", "canRead": True, "canWrite": True, "value": scene.render.resolution_x},
+        {"name": "render.resolution_y", "type": "int", "canRead": True, "canWrite": True, "value": scene.render.resolution_y},
+        {"name": "render.film_transparent", "type": "boolean", "canRead": True, "canWrite": True, "value": scene.render.film_transparent},
+        {"name": "view_settings.view_transform", "type": "enum", "canRead": True, "canWrite": True, "value": scene.view_settings.view_transform},
+        {"name": "collections", "type": "list", "canRead": True, "canWrite": False, "value": [c.name for c in bpy.data.collections]},
+    ]
 
 
-def call(obj, method, args):
+def _call_scene(method, args, recorder):
+    args = list(args or [])
+    if method == "export_batch":
+        out_dir = args[0] if args else None
+        opts = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        return exporters.export_batch(out_dir, opts)
+    if method == "export_script":
+        path = args[0] if args else None
+        opts = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        return recorder.export(path, opts)
+    if method == "get_history":
+        return recorder.summary()
+    if method == "clear_history":
+        recorder.clear()
+        return None
+    raise RequestError(f"'/Scene' has no method '{method}'; available: export_batch, export_script, get_history, clear_history")
+
+
+def call(obj, method, args, recorder=None):
     args = list(args or [])
     if method == "export_glb":
-        path = _export_path(args[0] if args else None, ".glb")
-        with _selected_only(_subtree(obj, args[1] if len(args) > 1 else True)):
-            bpy.ops.export_scene.gltf(filepath=path, export_format="GLB", use_selection=True)
-        return path
+        opts = exporters._parse_export_options(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
+        return exporters.export_glb(obj, args[0] if args else None, opts)
     if method == "export_fbx":
-        path = _export_path(args[0] if args else None, ".fbx")
-        with _selected_only(_subtree(obj, args[1] if len(args) > 1 else True)):
-            bpy.ops.export_scene.fbx(filepath=path, use_selection=True)
-        return path
+        opts = exporters._parse_export_options(args[1] if len(args) > 1 else None, args[2] if len(args) > 2 else None)
+        return exporters.export_fbx(obj, args[0] if args else None, opts)
+    if method == "export_batch":
+        out_dir = args[0] if args else None
+        opts = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        return exporters.export_batch(out_dir, opts, fallback_parent=obj)
+    if method == "export_script":
+        if recorder is None:
+            raise RequestError("Session recorder is not active")
+        path = args[0] if args else None
+        opts = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        return recorder.export(path, opts)
+    if method == "get_history":
+        return recorder.summary() if recorder is not None else {"step_count": 0, "steps": []}
+    if method == "clear_history":
+        if recorder is not None:
+            recorder.clear()
+        return None
+    if method == "apply_transforms":
+        loc = bool(args[0]) if len(args) > 0 else False
+        rot = bool(args[1]) if len(args) > 1 else True
+        scl = bool(args[2]) if len(args) > 2 else True
+        return exporters.apply_transforms(obj, loc, rot, scl)
+    if method == "create_lod":
+        ratio = args[0] if len(args) > 0 and args[0] is not None else 0.4
+        lod_name = args[1] if len(args) > 1 else None
+        apply_existing = bool(args[2]) if len(args) > 2 else True
+        result = exporters.create_lod(obj, ratio, lod_name, apply_existing)
+        lod_obj = bpy.data.objects.get(result["name"])
+        if lod_obj is not None:
+            result["path"] = path_of(lod_obj)
+        return result
+    if method == "bake_textures":
+        out_dir = args[0] if args else None
+        opts = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        return exporters.bake_textures(obj, out_dir, opts)
     if method == "add_modifier":
         if not args:
             raise RequestError("add_modifier needs a type: SUBSURF, BEVEL, MIRROR, ARRAY, SOLIDIFY, ...")
@@ -439,7 +484,7 @@ def call(obj, method, args):
         name = str(args[0]) if args else ""
         if obj.modifiers.get(name) is None:
             raise RequestError(f"'{obj.name}' has no modifier '{name}'")
-        with _selected_only([obj]):
+        with exporters.selected_only([obj]):
             bpy.ops.object.modifier_apply(modifier=name)
         return None
     if method == "assign_material":
@@ -624,19 +669,84 @@ def _view3d():
     return None
 
 
-def capture(view):
+def _resolve_render_engine(name):
+    if not name:
+        return None
+    key = str(name).strip().upper()
+    if key in ("EEVEE", "BLENDER_EEVEE", "BLENDER_EEVEE_NEXT"):
+        # Blender 4.2-4.5 uses BLENDER_EEVEE_NEXT; 4.1 and 5.x use BLENDER_EEVEE.
+        candidates = ("BLENDER_EEVEE_NEXT", "BLENDER_EEVEE")
+    elif key in ("WORKBENCH", "BLENDER_WORKBENCH"):
+        candidates = ("BLENDER_WORKBENCH",)
+    elif key == "CYCLES":
+        candidates = ("CYCLES",)
+    else:
+        candidates = (key,)
+    scene = _scene()
+    saved = scene.render.engine
+    for cand in candidates:
+        try:
+            scene.render.engine = cand
+            return cand
+        except (TypeError, ValueError):
+            pass
+    scene.render.engine = saved
+    raise RequestError(f"Unsupported render_engine '{name}'; use EEVEE, WORKBENCH, or CYCLES")
+
+
+@contextlib.contextmanager
+def _focus_camera(focus_path):
+    """Creates a temporary camera framing `focus_path`'s world bounding box at a 3/4 isometric angle, then cleans it up."""
+    target = object_at(focus_path)
+    bounds = exporters.world_bounds(target)
+    if bounds is not None:
+        mn = mathutils.Vector((bounds[0]["x"], bounds[0]["y"], bounds[0]["z"]))
+        mx = mathutils.Vector((bounds[1]["x"], bounds[1]["y"], bounds[1]["z"]))
+        center = (mn + mx) * 0.5
+        radius = max((mx - mn).length * 0.5, 0.25)
+    else:
+        center = target.matrix_world.translation.copy()
+        radius = 1.0
+
+    cam_data = bpy.data.cameras.new("__aker_focus_cam")
+    cam_data.lens = 50.0
+    cam_obj = bpy.data.objects.new("__aker_focus_cam", cam_data)
+    _scene().collection.objects.link(cam_obj)
+
+    # 3/4 isometric view: 45 deg azimuth, ~32 deg elevation, comfortable padding around the bounding sphere.
+    direction = mathutils.Vector((1.0, -1.0, 0.78)).normalized()
+    distance = radius * 3.1
+    cam_obj.location = center + direction * distance
+    cam_obj.rotation_euler = (center - cam_obj.location).to_track_quat("-Z", "Y").to_euler()
+    try:
+        yield cam_obj
+    finally:
+        bpy.data.objects.remove(cam_obj, do_unlink=True)
+        bpy.data.cameras.remove(cam_data, do_unlink=True)
+
+
+def capture(params):
+    if isinstance(params, str):
+        params = {"view": params}
+    params = params or {}
+    view = params.get("view") or "game"
+    focus_object = params.get("focus_object")
+    has_render_overrides = any(
+        params.get(k) is not None
+        for k in ("focus_object", "view_transform", "render_engine", "width", "height", "samples", "camera", "transparent")
+    )
+
     fd, path = tempfile.mkstemp(prefix="akermcp-", suffix=".png")
     os.close(fd)
     try:
-        target = _view3d() if view == "scene" else None
+        # Use OpenGL viewport capture only when explicitly asked for view="scene" with no render/camera overrides.
+        target = _view3d() if (view == "scene" and not has_render_overrides) else None
         if target is not None:
             window, area, region = target
             with bpy.context.temp_override(window=window, area=area, region=region):
                 bpy.ops.render.opengl(write_still=False, view_context=True)
         else:
-            if _scene().camera is None:
-                raise RequestError("The scene has no camera to render the game view from: add one, or set scene.camera")
-            _render_camera()
+            _render_camera(params)
         image = bpy.data.images.get("Render Result")
         if image is None:
             raise RequestError("Blender rendered no image")
@@ -665,27 +775,81 @@ def _save_png(image, path):
         settings.file_format, settings.color_mode, settings.color_depth = saved
 
 
-def _render_camera():
-    """The scene's own engine, at most 1280 pixels wide and 16 samples, its settings put back after."""
-    render = _scene().render
-    saved = {"resolution_percentage": render.resolution_percentage}
-    width = render.resolution_x * render.resolution_percentage / 100
-    if width > 1280:
-        render.resolution_percentage = max(1, int(100 * 1280 / render.resolution_x))
-    samples = None
-    if render.engine.startswith("BLENDER_EEVEE") and hasattr(_scene(), "eevee"):
-        samples = (_scene().eevee, "taa_render_samples")
-    elif render.engine == "CYCLES" and hasattr(_scene(), "cycles"):
-        samples = (_scene().cycles, "samples")
-    if samples is not None:
-        saved_samples = getattr(*samples)
-        setattr(samples[0], samples[1], min(saved_samples, 16))
-    try:
-        bpy.ops.render.render(write_still=False)
-    finally:
-        render.resolution_percentage = saved["resolution_percentage"]
-        if samples is not None:
-            setattr(samples[0], samples[1], saved_samples)
+def _render_camera(params):
+    """Renders from the scene camera (or explicit camera / temporary focus_object camera) with optional per-capture
+    overrides. Defaults view_transform to 'Standard' so albedo colors match game output instead of AgX tone-mapping;
+    pass view_transform='scene' to keep the scene's own transform. Every scene setting is restored afterwards."""
+    scene = _scene()
+    render = scene.render
+    saved_res = (render.resolution_x, render.resolution_y, render.resolution_percentage)
+    saved_engine = render.engine
+    saved_vt = scene.view_settings.view_transform
+    saved_transparent = render.film_transparent
+    saved_camera = scene.camera
+    saved_samples = None
+    samples_target = None
+
+    with contextlib.ExitStack() as stack:
+        try:
+            if params.get("focus_object"):
+                scene.camera = stack.enter_context(_focus_camera(params["focus_object"]))
+            elif params.get("camera"):
+                cam = object_at(params["camera"])
+                if cam.type != "CAMERA":
+                    raise RequestError(f"'{params['camera']}' is a {cam.type}, not a Camera")
+                scene.camera = cam
+
+            if scene.camera is None:
+                raise RequestError("The scene has no camera to render from: add one, set scene.camera, or pass focus_object/camera")
+
+            if params.get("render_engine"):
+                _resolve_render_engine(params["render_engine"])
+
+            # Default to Standard view transform for visual color comparisons against reference images / game output.
+            vt = params.get("view_transform")
+            if vt is None:
+                vt = "Standard"
+            if str(vt).strip().lower() != "scene":
+                try:
+                    scene.view_settings.view_transform = str(vt).strip()
+                except (TypeError, ValueError) as e:
+                    raise RequestError(f"Invalid view_transform '{vt}' (try Standard, AgX, Filmic, Raw, or scene): {e}") from None
+
+            if params.get("transparent") is not None:
+                render.film_transparent = bool(params["transparent"])
+
+            req_w = params.get("width")
+            req_h = params.get("height")
+            if req_w is not None or req_h is not None:
+                if req_w is not None:
+                    render.resolution_x = max(64, min(4096, int(req_w)))
+                if req_h is not None:
+                    render.resolution_y = max(64, min(4096, int(req_h)))
+                render.resolution_percentage = 100
+            else:
+                width = render.resolution_x * render.resolution_percentage / 100
+                if width > 1280:
+                    render.resolution_percentage = max(1, int(100 * 1280 / render.resolution_x))
+
+            req_samples = params.get("samples")
+            if render.engine.startswith("BLENDER_EEVEE") and hasattr(scene, "eevee"):
+                samples_target = (scene.eevee, "taa_render_samples")
+            elif render.engine == "CYCLES" and hasattr(scene, "cycles"):
+                samples_target = (scene.cycles, "samples")
+            if samples_target is not None:
+                saved_samples = getattr(*samples_target)
+                target_samples = max(1, min(256, int(req_samples))) if req_samples is not None else min(saved_samples, 16)
+                setattr(samples_target[0], samples_target[1], target_samples)
+
+            bpy.ops.render.render(write_still=False)
+        finally:
+            render.resolution_x, render.resolution_y, render.resolution_percentage = saved_res
+            render.engine = saved_engine
+            scene.view_settings.view_transform = saved_vt
+            render.film_transparent = saved_transparent
+            scene.camera = saved_camera
+            if samples_target is not None and saved_samples is not None:
+                setattr(samples_target[0], samples_target[1], saved_samples)
 
 
 # ---------------------------------------------------------------------------------------------------------------------
@@ -766,12 +930,14 @@ class BlenderEngine:
 
     def __init__(self):
         self._play = Playback()
+        blend_base = os.environ.get("AKER_MCP_BLEND_BASE") or (bpy.data.filepath or None)
+        self._recorder = SessionRecorder(blend_base=blend_base)
 
     def hello(self):
         project = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else None
         return {
             "engine": "Blender", "version": bpy.app.version_string, "language": "python",
-            "capabilities": ["execute", "capture", "play", "selection"],
+            "capabilities": ["execute", "capture", "play", "selection", "scene_files"],
             "project": project, "window": "Blender", "pid": os.getpid(),
         }
 
@@ -782,47 +948,109 @@ class BlenderEngine:
         if method == "scene.roots":
             return [node_info(o) for o in _scene().objects if o.parent is None]
         if method == "scene.node":
-            obj = object_at(p.get("path"), required=False)
+            path = p.get("path")
+            if _is_virtual_scene(path):
+                return {"path": "/Scene", "name": "Scene", "type": "Scene"}
+            obj = object_at(path, required=False)
             return node_info(obj) if obj is not None else None
         if method == "scene.children":
+            if _is_virtual_scene(p.get("path")):
+                return [node_info(o) for o in _scene().objects if o.parent is None]
             return [node_info(c) for c in object_at(p.get("path")).children if _in_scene(c)]
         if method == "scene.query":
             return query(p.get("type"), p.get("name"), p.get("tag"), p.get("max"), bool(p.get("includeInactive")))
         if method == "scene.create":
             node = create(p.get("type"), p.get("name"), p.get("parent"))
+            self._recorder.record_create(p.get("type"), p.get("name"), p.get("parent"))
             self._undo_step(f"AkerMCP: create {node['path']}")
             return node
         if method == "scene.delete":
-            deleted = delete(object_at(p.get("path")), p.get("recursive") is not False)
+            recursive = p.get("recursive") is not False
+            deleted = delete(object_at(p.get("path")), recursive)
+            self._recorder.record_delete(p.get("path"), recursive)
             self._undo_step(f"AkerMCP: delete {p.get('path')}")
             return deleted
         if method == "scene.count":
             return len(_scene().objects)
+        if method == "scene.current":
+            return bpy.data.filepath or None
+        if method == "scene.new":
+            bpy.ops.wm.read_factory_settings(use_empty=False)
+            self._recorder.reset_clean(empty=False)
+            save_path = p.get("savePath")
+            if save_path:
+                full = exporters._export_path(save_path, ".blend")
+                bpy.ops.wm.save_as_mainfile(filepath=full)
+                return {"scenePath": full, "message": f"Created clean Blender scene and saved to {full}"}
+            return {"scenePath": "", "message": "Created clean factory-startup Blender scene (session recorder reset)"}
+        if method == "scene.open":
+            target = str(p.get("path") or "").strip()
+            if not target:
+                raise RequestError("open_scene needs a .blend file path")
+            full = os.path.abspath(target)
+            if not os.path.exists(full):
+                raise RequestError(f"Blend file not found: {full}")
+            bpy.ops.wm.open_mainfile(filepath=full)
+            self._recorder.mark_blend_base(full)
+            return {"scenePath": full, "message": f"Opened {full}"}
+        if method == "scene.save":
+            target = str(p.get("path") or "").strip()
+            if target:
+                full = exporters._export_path(target, ".blend")
+                bpy.ops.wm.save_as_mainfile(filepath=full)
+                return {"scenePath": full, "message": f"Saved {full}"}
+            if not bpy.data.filepath:
+                raise RequestError("save_scene needs a path because this .blend has not been saved yet")
+            bpy.ops.wm.save_mainfile()
+            return {"scenePath": bpy.data.filepath, "message": f"Saved {bpy.data.filepath}"}
         if method == "node.properties":
+            if _is_virtual_scene(p.get("path")):
+                return _scene_properties()
             return properties_of(object_at(p.get("path")))
         if method == "node.methods":
+            if _is_virtual_scene(p.get("path")):
+                return _SCENE_METHODS
             object_at(p.get("path"))
             return _METHODS
         if method == "node.components":
+            if _is_virtual_scene(p.get("path")):
+                return []
             return components_of(object_at(p.get("path")))
         if method == "node.get":
+            if _is_virtual_scene(p.get("path")):
+                return to_json(read(_scene(), p.get("property")))
             return to_json(read(object_at(p.get("path")), p.get("property")))
         if method == "node.set":
+            if _is_virtual_scene(p.get("path")):
+                write(_scene(), p.get("property"), p.get("value"))
+                self._recorder.record_set("/Scene", p.get("property"), p.get("value"))
+                self._undo_step(f"AkerMCP: /Scene {p.get('property')}")
+                return None
             write(object_at(p.get("path")), p.get("property"), p.get("value"))
+            self._recorder.record_set(p.get("path"), p.get("property"), p.get("value"))
             self._undo_step(f"AkerMCP: {p.get('path')} {p.get('property')}")
             return None
         if method == "node.call":
-            result = call(object_at(p.get("path")), p.get("method"), p.get("args"))
+            if _is_virtual_scene(p.get("path")):
+                result = _call_scene(p.get("method"), p.get("args"), self._recorder)
+                if p.get("method") == "export_batch":
+                    self._recorder.record_call("/Scene", p.get("method"), p.get("args"))
+                return to_json(result)
+            result = call(object_at(p.get("path")), p.get("method"), p.get("args"), self._recorder)
+            self._recorder.record_call(p.get("path"), p.get("method"), p.get("args"))
             self._undo_step(f"AkerMCP: {p.get('method')}")
             return to_json(result)
         if method == "execute":
-            result = execute(str(p.get("code") or ""), script.timeout_of(p))
+            code = str(p.get("code") or "")
+            result = execute(code, script.timeout_of(p))
+            if isinstance(result, dict) and result.get("success") is True:
+                self._recorder.record_execute(code)
             self._undo_step("AkerMCP: execute")
             return result
         if method == "evaluate":
             return evaluate(list(p.get("expressions") or []), script.timeout_of(p))
         if method == "capture":
-            return capture(p.get("view") or "game")
+            return capture(p)
         if method == "play.state":
             return self._play.state()
         if method == "play.enter":

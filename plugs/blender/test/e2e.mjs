@@ -16,8 +16,8 @@ import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repo = resolve(here, '../../..');
-const serverDll = join(repo, 'Server', 'bin', 'Release', 'net8.0', 'AkerMcp.Server.dll');
 const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? process.argv[i + 1] : null; };
+const serverDll = arg('--server') ? resolve(arg('--server')) : join(repo, 'Server', 'bin', 'Release', 'net8.0', 'AkerMcp.Server.dll');
 const blender = arg('--blender') || process.env.BLENDER_EXE ||
   (process.platform === 'win32' ? 'C:/Program Files/Blender Foundation/Blender 4.5/blender.exe' : 'blender');
 const shots = arg('--shots') ? resolve(arg('--shots')) : null;

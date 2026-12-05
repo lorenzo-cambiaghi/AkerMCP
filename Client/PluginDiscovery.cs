@@ -22,7 +22,8 @@ namespace AkerMcp.Client
         }
 
         /// <param name="language">The language execute takes when it is not C# ("javascript", "python"); null for C#.</param>
-        public PluginDiscovery(string engineName, string engineVersion, string? projectPath, string? language)
+        /// <param name="instanceLabel">Optional explicit label (e.g. from `aker-mcp blender --name`) that identifies this instance in `engine_status` and per-call `engine` routing.</param>
+        public PluginDiscovery(string engineName, string engineVersion, string? projectPath, string? language, string? instanceLabel = null)
         {
             using var current = Process.GetCurrentProcess();
             var pid = current.Id;
@@ -45,7 +46,7 @@ namespace AkerMcp.Client
                 Pid = pid,
                 // The *process* start time (not "now"), so that the PID-recycling guard works on later reads.
                 StartTime = current.StartTime.ToUniversalTime().ToString("o"),
-                Project = ProjectName(projectPath),
+                Project = !string.IsNullOrWhiteSpace(instanceLabel) ? instanceLabel!.Trim() : ProjectName(projectPath),
                 ProjectPath = string.IsNullOrWhiteSpace(projectPath) ? null : projectPath,
                 Language = string.IsNullOrWhiteSpace(language) ? null : language,
             });

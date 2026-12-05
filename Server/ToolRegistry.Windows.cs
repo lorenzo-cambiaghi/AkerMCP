@@ -119,28 +119,31 @@ namespace AkerMcp.Server
             if (requested != null)
             {
                 string? pin = string.IsNullOrWhiteSpace(requested) ? null : requested.Trim();
-                _engine.PinnedEngine = pin;
+                _primaryEngine.PinnedEngine = pin;
 
-                var connected = _engine.ConnectedEngine;
+                var connected = _primaryEngine.ConnectedEngine;
                 if (pin != null && connected != null && !connected.Is(pin))
                 {
                     switchedFrom = connected.ToString();
-                    _engine.Disconnect();
+                    _primaryEngine.Disconnect();
                 }
                 // Connect now rather than at the retry loop's next tick, which can be ten seconds away:
                 // also when nothing was connected, which used to leave the caller with "call again in a
                 // moment". TryDiscoverAndConnect keeps a connection that already matches.
-                if (!_engine.IsConnected || switchedFrom != null)
-                    await _engine.TryDiscoverAndConnect(ct).ConfigureAwait(false);
+                if (!_primaryEngine.IsConnected || switchedFrom != null)
+                    await _primaryEngine.TryDiscoverAndConnect(ct).ConfigureAwait(false);
             }
 
             var available = EngineConnection.DiscoverEngines();
-            var now = _engine.ConnectedEngine;
-            var pinned = _engine.PinnedEngine;
+            var now = _primaryEngine.ConnectedEngine;
+            var pinned = _primaryEngine.PinnedEngine;
             var matching = pinned != null ? available.FindAll(e => e.Is(pinned)) : available;
 
             var payload = new
             {
+                serverVersion = ServerVersion.Product,
+                protocolVersion = IpcConstants.ProtocolVersion,
+                supportedEngines = SupportedEngines.Names,
                 connected = now == null ? null : new
                 {
                     engine = now.Engine,
@@ -150,6 +153,7 @@ namespace AkerMcp.Server
                     projectPath = now.ProjectPath,
                     protocolVersion = now.ProtocolVersion,
                     pipe = now.Pipe,
+                    id = now.Pipe,
                     // What execute, sample_state and assert_state take there: C# unless the engine says otherwise.
                     executeLanguage = now.Language ?? "csharp",
                 },
@@ -162,6 +166,7 @@ namespace AkerMcp.Server
                     pid = x.Pid,
                     project = x.Project,
                     protocolVersion = x.ProtocolVersion,
+                    id = x.Pipe,
                     executeLanguage = x.Language,
                 }),
                 note = now == null
@@ -173,15 +178,15 @@ namespace AkerMcp.Server
                         ? (matching.Count > 0
                             ? $"Pinned to '{pinned}', which is running, but it did not answer yet (a domain reload, " +
                               "or the plugin is restarting). It is retried in the background; call engine_status again."
-                            : $"Not connected: nothing matching '{pinned}' (engine, pid or project) is running. " +
-                              "Start it, or unpin with an empty string.")
-                        : "Not connected: no engine plugin is running.")
+                            : $"Not connected: nothing matching '{pinned}' (engine, pid, label or pipe) is running. " +
+                              SupportedEngines.LauncherHint(pinned) + " Or unpin with an empty string.")
+                        : "Not connected: no engine plugin is running. " + SupportedEngines.LauncherHint(null))
                     : matching.Count > 1
                         // Two editors of one engine: a name pin cannot choose between them, and a reconnect
                         // may land on the other one.
                         ? (pinned == null
-                            ? "More than one engine is running and none is pinned: a reconnect (any script recompile) may switch the target. Pin by pid or project."
-                            : $"'{pinned}' matches {matching.Count} running editors: a reconnect may switch between them. Pin by pid or project.")
+                            ? "More than one engine is running and none is pinned: pass engine: \"<name|pid>\" on every tool call (recommended for multi-agent sessions), or pin one by pid or project."
+                            : $"'{pinned}' matches {matching.Count} running editors: pass a unique label or pid in 'engine' per call, or pin by pid/project.")
                         : null,
             };
 

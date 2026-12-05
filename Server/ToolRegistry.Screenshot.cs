@@ -24,7 +24,14 @@ namespace AkerMcp.Server
                             ""enum"": [""game"", ""scene""],
                             ""description"": ""View to capture (default: 'game', or 'scene' with focus_object)""
                         },
-                        ""focus_object"": { ""type"": ""string"", ""description"": ""Scene path to frame in the Scene view for this capture"" }
+                        ""focus_object"": { ""type"": ""string"", ""description"": ""Scene path to frame for this capture"" },
+                        ""view_transform"": { ""type"": ""string"", ""description"": ""Color view transform (Blender: Standard, AgX, Filmic, Raw, scene)"" },
+                        ""render_engine"": { ""type"": ""string"", ""description"": ""Render engine override (Blender: EEVEE, WORKBENCH, CYCLES)"" },
+                        ""width"": { ""type"": ""integer"", ""description"": ""Render width in pixels"" },
+                        ""height"": { ""type"": ""integer"", ""description"": ""Render height in pixels"" },
+                        ""samples"": { ""type"": ""integer"", ""description"": ""Render sample count"" },
+                        ""camera"": { ""type"": ""string"", ""description"": ""Camera scene path to render from (Blender)"" },
+                        ""transparent"": { ""type"": ""boolean"", ""description"": ""Transparent background (Blender)"" }
                     }
                 }"),
                 HandleTakeScreenshot);

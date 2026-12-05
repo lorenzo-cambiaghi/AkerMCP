@@ -136,14 +136,15 @@ namespace AkerMcp.Server
             /// <summary>The language execute takes when it is not C# (an engine bridged by `aker-mcp remote`); null for C#.</summary>
             public string? Language { get; set; }
 
-            /// <summary>Whether a pin names this engine: by engine name, by pid, or by project name.</summary>
+            /// <summary>Whether a pin names this engine: by engine name, by pid, by project/label name, or by pipe name.</summary>
             public bool Is(string? pin)
             {
                 if (string.IsNullOrWhiteSpace(pin)) return false;
                 var p = pin!.Trim();
                 return string.Equals(Engine, p, StringComparison.OrdinalIgnoreCase)
                     || (int.TryParse(p, NumberStyles.None, CultureInfo.InvariantCulture, out var pid) && pid == Pid)
-                    || (Project != null && string.Equals(Project, p, StringComparison.OrdinalIgnoreCase));
+                    || (Project != null && string.Equals(Project, p, StringComparison.OrdinalIgnoreCase))
+                    || (!string.IsNullOrEmpty(Pipe) && string.Equals(Pipe, p, StringComparison.OrdinalIgnoreCase));
             }
 
             public override string ToString()
@@ -519,10 +520,10 @@ namespace AkerMcp.Server
         }
 
         public async Task<BinaryToolCallResult> ForwardBinaryToolCall(
-            string method, JsonElement? arguments, CancellationToken ct)
+            string method, JsonElement? arguments, CancellationToken ct, int? timeoutMs = null)
         {
             var request = new IpcRequest { Method = method, Payload = Utf8(arguments) };
-            var (response, error) = await RoundTrip(request, method, DefaultRequestTimeoutMs,
+            var (response, error) = await RoundTrip(request, method, timeoutMs ?? DefaultRequestTimeoutMs,
                 waitForReconnect: true, ct).ConfigureAwait(false);
 
             if (error != null) return new BinaryToolCallResult { Error = error };

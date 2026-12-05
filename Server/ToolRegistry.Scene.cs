@@ -100,7 +100,7 @@ namespace AkerMcp.Server
                     },
                     ""required"": [""target"", ""method""]
                 }"),
-                (args, ct) => _engine.ForwardToolCall("call_method", args, ct));
+                (args, ct) => _engine.ForwardToolCall("call_method", args, ct, timeoutMs: 125_000));
 
             Register("query",
                 ParseSchema(@"{

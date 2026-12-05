@@ -30,14 +30,39 @@ namespace AkerMcp.Client
             // take_framed_screenshot is take_screenshot with focus_object, under a name of its own: a plugin older than
             // focus_object answers "Unknown method" instead of a picture that was never framed.
             var framed = request.Method == IpcConstants.Methods.TakeFramedScreenshot;
-            var focus = args.TryGetProperty("focus_object", out var f) && f.ValueKind == JsonValueKind.String ? f.GetString() : null;
-            var viewType = args.TryGetProperty("view", out var v) && v.ValueKind == JsonValueKind.String
-                ? v.GetString() ?? "game" : framed ? "scene" : "game";
+            var focus = ReadOptString(args, "focus_object");
+            var viewType = ReadOptString(args, "view") ?? (framed ? "scene" : "game");
+            if (framed && string.IsNullOrWhiteSpace(focus))
+                return IpcResponse.Fail(request.Id, "focus_object is empty: name the scene path of the object to frame.");
+
+            var options = new ScreenCaptureOptions
+            {
+                ViewType = viewType,
+                FocusObject = string.IsNullOrWhiteSpace(focus) ? null : focus,
+                Width = ReadOptInt(args, "width"),
+                Height = ReadOptInt(args, "height"),
+                Samples = ReadOptInt(args, "samples"),
+                RenderEngine = ReadOptString(args, "render_engine"),
+                ViewTransform = ReadOptString(args, "view_transform"),
+                Camera = ReadOptString(args, "camera"),
+                Transparent = ReadOptBool(args, "transparent"),
+            };
+
+            // Engines with rich capture options (e.g. Blender over remote) handle framing and render overrides directly.
+            if (_screenCapture is IScreenCaptureWithOptions richCapture && (options.HasOverrides || framed))
+            {
+                var richCaptured = await _dispatcher.RunOnMainThread(() => richCapture.CaptureView(options), ct);
+                if (richCaptured == null)
+                    return IpcResponse.Fail(request.Id, "Engine capture returned null.");
+                var (richBytes, richContentType) = richCaptured.Value;
+                if (richBytes == null || richBytes.Length == 0)
+                    return IpcResponse.Fail(request.Id, "Engine capture returned empty bytes.");
+                return IpcResponse.Binary(request.Id, richBytes, richContentType);
+            }
+
             IViewFraming? framing = null;
             if (framed)
             {
-                if (string.IsNullOrWhiteSpace(focus))
-                    return IpcResponse.Fail(request.Id, "focus_object is empty: name the scene path of the object to frame.");
                 if (viewType != "scene")
                     return IpcResponse.Fail(request.Id,
                         "focus_object frames the Scene view; the Game view shows what the game's camera sees. Pass view 'scene', " +
@@ -70,6 +95,18 @@ namespace AkerMcp.Client
 
             return IpcResponse.Binary(request.Id, bytes, contentType);
         }
+
+        private static string? ReadOptString(JsonElement args, string name) =>
+            args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.String
+                ? v.GetString() : null;
+
+        private static int? ReadOptInt(JsonElement args, string name) =>
+            args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt32(out var n)
+                ? n : null;
+
+        private static bool? ReadOptBool(JsonElement args, string name) =>
+            args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var v) && (v.ValueKind == JsonValueKind.True || v.ValueKind == JsonValueKind.False)
+                ? v.GetBoolean() : null;
 
         private string HandleGetWindowInfo()
         {

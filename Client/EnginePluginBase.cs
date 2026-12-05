@@ -78,6 +78,9 @@ namespace AkerMcp.Client
         /// </summary>
         protected virtual string? ExecuteLanguage => null;
 
+        /// <summary>Optional explicit instance label written to the discovery lock file (e.g. `aker-mcp blender --name`).</summary>
+        protected virtual string? InstanceLabel => null;
+
         protected abstract void Log(string message);
         protected abstract void LogError(string message);
 
@@ -112,7 +115,7 @@ namespace AkerMcp.Client
                 ActivityLog);
 
             _discovery = new PluginDiscovery(capabilities.EngineName, capabilities.EngineVersion,
-                ProjectPathOf(editorContext), ExecuteLanguage);
+                ProjectPathOf(editorContext), ExecuteLanguage, InstanceLabel);
             Config.PipeName = _discovery.PipeName;
 
             _cts = new CancellationTokenSource();

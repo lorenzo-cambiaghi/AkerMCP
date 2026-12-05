@@ -19,6 +19,8 @@ namespace AkerMcp.Server
                 return await Remote.RemoteCommand.Run(args[1..]);
             if (args.Length > 0 && string.Equals(args[0], "three", StringComparison.OrdinalIgnoreCase))
                 return await Remote.ThreeCommand.Run(args[1..]);
+            if (args.Length > 0 && string.Equals(args[0], "blender", StringComparison.OrdinalIgnoreCase))
+                return await Remote.BlenderCommand.Run(args[1..]);
 
             // Resolve the command line and the tool profile before anything is opened: a bad
             // name or an unknown flag is a configuration error, answered with exit code 2 and
@@ -53,7 +55,7 @@ namespace AkerMcp.Server
                 $"AkerMcp Server v{ServerVersion.Product} starting " +
                 $"(IPC protocol {AkerMcp.Shared.Ipc.IpcConstants.ProtocolVersion})...");
 
-            var toolRegistry = new ToolRegistry(engine);
+            using var toolRegistry = new ToolRegistry(engine);
             var (kept, dropped) = toolRegistry.ApplyProfile(
                 profile,
                 ToolProfiles.NamesFromEnvironment("AKER_MCP_TOOLS_INCLUDE"),

@@ -110,7 +110,8 @@ namespace AkerMcp.Server.Remote
             if (overrides is { ProjectFixed: true })
             {
                 hello.Project = overrides.Project;
-                hello.Assets = overrides.Project != null ? "public/aker" : null;
+                if (overrides.Assets != null)
+                    hello.Assets = overrides.Project != null ? overrides.Assets : null;
             }
 
             // One engine at a time in this process: its lock file and pipe are named {engine}-{this pid}, so a plug that

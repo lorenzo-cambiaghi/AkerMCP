@@ -28,7 +28,12 @@ namespace AkerMcp.Server
         // once the call it cancelled had already ended. Tool calls stay one at a time because
         // ToolRegistry keeps per-session state (the last capture, the game window) and two input
         // sequences must never interleave.
-        private readonly SemaphoreSlim _executionGate = new SemaphoreSlim(1, 1);
+        // Per-target execution gates: calls targeting the same engine (or default/OS tools) stay serialized so input
+        // sequences and capture anchors never interleave, while parallel agents passing distinct `engine` targets
+        // (e.g. two Blender instances) run concurrently without blocking one another.
+        private readonly SemaphoreSlim _defaultGate = new SemaphoreSlim(1, 1);
+        private readonly ConcurrentDictionary<string, SemaphoreSlim> _engineGates =
+            new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _inFlight =
             new ConcurrentDictionary<string, CancellationTokenSource>();
         private readonly ConcurrentDictionary<Task, bool> _running = new ConcurrentDictionary<Task, bool>();
@@ -246,7 +251,7 @@ namespace AkerMcp.Server
                 case McpConstants.Methods.ToolsCall:
                     if (paramsElement is not { ValueKind: JsonValueKind.Object } callParams)
                         throw new McpRequestException(JsonRpcErrorCodes.InvalidParams, "Missing params for tools/call");
-                    return await Exclusive(() => _toolRegistry.CallTool(callParams, ct), ct).ConfigureAwait(false);
+                    return await Exclusive(GateFor(callParams), () => _toolRegistry.CallTool(callParams, ct), ct).ConfigureAwait(false);
 
                 case McpConstants.Methods.ResourcesList:
                     return _resourceRegistry.ListResources();
@@ -254,24 +259,36 @@ namespace AkerMcp.Server
                 case McpConstants.Methods.ResourcesRead:
                     if (paramsElement is not { ValueKind: JsonValueKind.Object } readParams)
                         throw new McpRequestException(JsonRpcErrorCodes.InvalidParams, "Missing params for resources/read");
-                    return await Exclusive(() => _resourceRegistry.ReadResource(readParams, ct), ct).ConfigureAwait(false);
+                    return await Exclusive(_defaultGate, () => _resourceRegistry.ReadResource(readParams, ct), ct).ConfigureAwait(false);
 
                 default:
                     throw new McpRequestException(JsonRpcErrorCodes.MethodNotFound, $"Unknown method: {method}");
             }
         }
 
-        /// <summary>Runs work that reaches the engine, one call at a time. A call cancelled while it waits never starts.</summary>
-        private async Task<T> Exclusive<T>(Func<Task<T>> work, CancellationToken ct)
+        private SemaphoreSlim GateFor(JsonElement callParams)
         {
-            await _executionGate.WaitAsync(ct).ConfigureAwait(false);
+            if (callParams.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+                && string.Equals(n.GetString(), "engine_status", StringComparison.Ordinal))
+                return _defaultGate;
+            if (callParams.TryGetProperty("arguments", out var args) && args.ValueKind == JsonValueKind.Object
+                && args.TryGetProperty("engine", out var eng) && eng.ValueKind == JsonValueKind.String
+                && eng.GetString() is { Length: > 0 } target && !string.IsNullOrWhiteSpace(target))
+                return _engineGates.GetOrAdd(target.Trim(), _ => new SemaphoreSlim(1, 1));
+            return _defaultGate;
+        }
+
+        /// <summary>Runs work on the given gate, one call at a time. A call cancelled while it waits never starts.</summary>
+        private static async Task<T> Exclusive<T>(SemaphoreSlim gate, Func<Task<T>> work, CancellationToken ct)
+        {
+            await gate.WaitAsync(ct).ConfigureAwait(false);
             try
             {
                 return await work().ConfigureAwait(false);
             }
             finally
             {
-                _executionGate.Release();
+                gate.Release();
             }
         }
 

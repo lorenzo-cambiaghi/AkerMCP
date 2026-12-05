@@ -35,6 +35,10 @@ namespace AkerMcp.Server.Remote
         /// </summary>
         public string? Project { get; set; }
         public bool ProjectFixed { get; set; }
+        /// <summary>Optional explicit instance label (e.g. `aker-mcp blender --name tile-kit`).</summary>
+        public string? InstanceName { get; set; }
+        /// <summary>Assets subfolder override when <see cref="ProjectFixed"/> is true (null leaves hello.Assets as is).</summary>
+        public string? Assets { get; set; }
     }
 
     public sealed class RemoteEnginePlugin : EnginePluginBase
@@ -67,10 +71,12 @@ namespace AkerMcp.Server.Remote
             _overrides?.Input ?? (_hello.Has("input") ? new RemoteInputSimulator(_session) : null);
         protected override ISpriteImporter? CreateSpriteImporter() => _hello.Has("sprite") ? new RemoteSpriteImporter(_session, _hello) : null;
         protected override ISoundImporter? CreateSoundImporter() => _hello.Has("sound") ? new RemoteSoundImporter(_session, _hello) : null;
+        protected override ISceneManager? CreateSceneManager() => _hello.Has("scene_files") ? new RemoteSceneManager(_session) : null;
 
         // In the lock file: the server sends this engine its probes as expressions to evaluate, never wrapped in C#.
         // "none" for a plug with no probes: left out, the lock file read as C#, and engine_status said "csharp".
         protected override string? ExecuteLanguage => _hello.HasProbes ? _hello.Language : "none";
+        protected override string? InstanceLabel => !string.IsNullOrWhiteSpace(_overrides?.InstanceName) ? _overrides!.InstanceName : null;
 
         protected override void Log(string message) => Console.Error.WriteLine("[remote] " + message);
         protected override void LogError(string message) => Console.Error.WriteLine("[remote][error] " + message);
@@ -80,7 +86,8 @@ namespace AkerMcp.Server.Remote
     internal static class RemoteTimeouts
     {
         public static readonly TimeSpan Scene = TimeSpan.FromSeconds(10);
-        public static readonly TimeSpan Capture = TimeSpan.FromSeconds(20);
+        public static readonly TimeSpan Capture = TimeSpan.FromSeconds(60);
+        public static readonly TimeSpan MethodCall = TimeSpan.FromSeconds(120);
         public static readonly TimeSpan Play = TimeSpan.FromSeconds(20);
 
         /// <summary>execute and evaluate: the script's own limit and five seconds; a negative one is none (0), not a never.</summary>
@@ -195,7 +202,7 @@ namespace AkerMcp.Server.Remote
             Call("node.set", new { path = _info.Path, property = propertyPath, value });
 
         public object? CallMethod(string methodName, object?[]? args) =>
-            Value(Call("node.call", new { path = _info.Path, method = methodName, args = args ?? Array.Empty<object?>() }));
+            Value(_session.CallSync("node.call", new { path = _info.Path, method = methodName, args = args ?? Array.Empty<object?>() }, RemoteTimeouts.MethodCall));
 
         public IEnumerable<ComponentInfo> GetComponents()
         {
@@ -363,19 +370,56 @@ namespace AkerMcp.Server.Remote
         };
     }
 
-    internal sealed class RemoteScreenCapture : IScreenCapture
+    internal sealed class RemoteScreenCapture : IScreenCapture, IScreenCaptureWithOptions
     {
         private readonly RemoteSession _session;
         public RemoteScreenCapture(RemoteSession session) => _session = session;
 
-        public (byte[] bytes, string contentType)? CaptureView(string viewType)
+        public (byte[] bytes, string contentType)? CaptureView(string viewType) =>
+            Decode(_session.CallSync("capture", new { view = viewType }, RemoteTimeouts.Capture));
+
+        public (byte[] bytes, string contentType)? CaptureView(ScreenCaptureOptions options)
         {
-            var r = _session.CallSync("capture", new { view = viewType }, RemoteTimeouts.Capture);
+            var payload = new Dictionary<string, object?> { ["view"] = options.ViewType };
+            if (!string.IsNullOrWhiteSpace(options.FocusObject)) payload["focus_object"] = options.FocusObject;
+            if (options.Width.HasValue) payload["width"] = options.Width.Value;
+            if (options.Height.HasValue) payload["height"] = options.Height.Value;
+            if (options.Samples.HasValue) payload["samples"] = options.Samples.Value;
+            if (!string.IsNullOrWhiteSpace(options.RenderEngine)) payload["render_engine"] = options.RenderEngine;
+            if (!string.IsNullOrWhiteSpace(options.ViewTransform)) payload["view_transform"] = options.ViewTransform;
+            if (!string.IsNullOrWhiteSpace(options.Camera)) payload["camera"] = options.Camera;
+            if (options.Transparent.HasValue) payload["transparent"] = options.Transparent.Value;
+            return Decode(_session.CallSync("capture", payload, RemoteTimeouts.Capture));
+        }
+
+        private static (byte[] bytes, string contentType)? Decode(JsonElement r)
+        {
             if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.String)
                 return null;
             var mime = r.TryGetProperty("mime", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "image/png";
             return (Convert.FromBase64String(data.GetString()!), mime);
         }
+    }
+
+    internal sealed class RemoteSceneManager : ISceneManager
+    {
+        private readonly RemoteSession _session;
+        public RemoteSceneManager(RemoteSession session) => _session = session;
+
+        public SceneResult NewScene(bool twoD, string? savePath) =>
+            Parse(_session.CallSync("scene.new", new { twoD, savePath }, RemoteTimeouts.Play));
+
+        public SceneResult OpenScene(string path) =>
+            Parse(_session.CallSync("scene.open", new { path }, RemoteTimeouts.Play));
+
+        public SceneResult SaveScene(string? path) =>
+            Parse(_session.CallSync("scene.save", new { path }, RemoteTimeouts.Play));
+
+        private static SceneResult Parse(JsonElement r) => new SceneResult
+        {
+            ScenePath = RemoteImport.Str(r, "scenePath") ?? "",
+            Message = RemoteImport.Str(r, "message") ?? "OK",
+        };
     }
 
     internal sealed class RemotePlayModeController : IPlayModeController
@@ -637,7 +681,10 @@ namespace AkerMcp.Server.Remote
             _session.CallSync("editor.selection.set", new { path = objectPath }, RemoteTimeouts.Scene);
         }
 
-        public string? GetCurrentScenePath() => null;
+        public string? GetCurrentScenePath() =>
+            _hello.Has("scene_files") && _session.CallSync("scene.current", null, RemoteTimeouts.Scene) is { ValueKind: JsonValueKind.String } p
+                ? p.GetString()
+                : null;
         public void OpenScene(string path) => throw new NotSupportedException($"{_hello.Engine} has no scene files to open through AkerMCP.");
         public void SaveScene() => throw new NotSupportedException($"{_hello.Engine} has no scene files to save through AkerMCP.");
         public string GetProjectPath() => _hello.Project ?? "";

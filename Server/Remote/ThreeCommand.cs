@@ -132,6 +132,7 @@ namespace AkerMcp.Server.Remote
                         // The files are written where --project says, whatever the page claims in its hello.
                         Project = project,
                         ProjectFixed = true,
+                        Assets = "public/aker",
                     };
                     var page0 = cdp;
                     // A dialog left open blocks the page (and a headless one has no one to close it): an alert is
