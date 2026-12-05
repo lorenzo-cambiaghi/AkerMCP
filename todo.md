@@ -284,9 +284,6 @@ stderr tee, the frame put back on exit, the camera in place of a viewport there 
 - [ ] **A command-line script inside `execute`.** A Blender script that reads `sys.argv` when it runs (one written for
       `blender --python x.py -- args`) needs a wrapper that sets `sys.argv` first: `execute` has no way to pass
       arguments. Seen by an agent building a kit in December 2026.
-- [ ] **`execute` returned only what was printed**, the same agent said, where the last line's value comes back too
-      (`plugs/blender/test/e2e.mjs` checks it). Not reproduced: a last line that is an assignment, a `print` or an
-      `exec(open(...).read())` returns nothing, which may be what was seen. Needs the code that did it.
 
 **v1.9.0: `aker-mcp blender`, `engine` on every call.** Seen working on Windows with Blender 4.5.2 by
 `plugs/blender/test/launcher_e2e.mjs` (17 checks): two instances started by `aker-mcp blender --background --name`, driven
