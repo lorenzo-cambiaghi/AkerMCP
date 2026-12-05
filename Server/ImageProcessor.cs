@@ -57,6 +57,28 @@ namespace AkerMcp.Server
         }
 
         /// <summary>
+        /// Returns full-resolution lossless PNG bytes and dimensions for <paramref name="sourceBytes"/>:
+        /// keeps original PNG bytes untouched (no re-encoding or downscaling), or encodes to PNG when the source was JPEG.
+        /// </summary>
+        public static (byte[] png, int width, int height) EnsurePng(byte[] sourceBytes)
+        {
+            if (IsPng(sourceBytes) && sourceBytes.Length >= 24)
+            {
+                int w = (sourceBytes[16] << 24) | (sourceBytes[17] << 16) | (sourceBytes[18] << 8) | sourceBytes[19];
+                int h = (sourceBytes[20] << 24) | (sourceBytes[21] << 16) | (sourceBytes[22] << 8) | sourceBytes[23];
+                if (w > 0 && h > 0)
+                    return (sourceBytes, w, h);
+            }
+            var (rgba, width, height) = Decode(sourceBytes);
+            return (Codecs.EncodePng(rgba, width, height), width, height);
+        }
+
+        private static bool IsPng(byte[] b) =>
+            b != null && b.Length >= 8
+            && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47
+            && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A;
+
+        /// <summary>
         /// A JPEG has no alpha: what is transparent in a capture is shown on black, shrunk or not. The colour of a fully
         /// transparent pixel used to come through when the image kept its size, and black when it was shrunk.
         /// </summary>

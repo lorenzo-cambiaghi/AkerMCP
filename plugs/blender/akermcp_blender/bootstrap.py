@@ -5,6 +5,9 @@ import os
 import sys
 import time
 
+# Never litter `__pycache__` folders into the user's game repository when `execute` imports local modules.
+sys.dont_write_bytecode = True
+
 # Add the parent folder containing `akermcp_blender` so `import akermcp_blender` works under `--factory-startup`.
 _pkg_dir = os.path.dirname(os.path.abspath(__file__))
 _parent_dir = os.path.dirname(_pkg_dir)

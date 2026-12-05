@@ -1261,6 +1261,17 @@ namespace AkerMcp.Loopback
                 try { System.IO.Directory.Delete(stageTmp, true); } catch { }
             }
 
+            // take_screenshot save_path: writes lossless PNG (full resolution) on disk alongside the inline JPEG preview.
+            var pngTmp = System.IO.Path.Combine(iso, "shots", "full-capture.png");
+            var savedShot = await Call(reg, "take_screenshot", new { engine = "LoopbackGame", save_path = pngTmp });
+            var pngBytes = System.IO.File.Exists(pngTmp) ? System.IO.File.ReadAllBytes(pngTmp) : Array.Empty<byte>();
+            Check("take_screenshot save_path saves a lossless PNG file alongside the inline JPEG preview",
+                !savedShot.IsError
+                && Text(savedShot).Contains("Saved full-resolution PNG")
+                && savedShot.Content.Any(c => c.Type == "image" && c.MimeType == "image/jpeg")
+                && pngBytes.Length >= 24 && pngBytes[0] == 0x89 && pngBytes[1] == 0x50 && pngBytes[2] == 0x4E && pngBytes[3] == 0x47,
+                $"{Text(savedShot)} | len={pngBytes.Length}");
+
             // The pin drops the live connection and reconnects once; when that attempt races the background retry loop the
             // answer is "the connection is still being made. Call engine_status again in a moment" — documented, and the
             // check used to fail on it about one run in four. It now does what the answer asks: waits, then reads again.

@@ -15,6 +15,7 @@ namespace AkerMcp.Shared.Abstraction
         public string? ViewTransform { get; set; }
         public string? Camera { get; set; }
         public bool? Transparent { get; set; }
+        public bool? FullResolution { get; set; }
 
         public bool HasOverrides =>
             !string.IsNullOrWhiteSpace(FocusObject)
@@ -24,7 +25,8 @@ namespace AkerMcp.Shared.Abstraction
             || !string.IsNullOrWhiteSpace(RenderEngine)
             || !string.IsNullOrWhiteSpace(ViewTransform)
             || !string.IsNullOrWhiteSpace(Camera)
-            || Transparent.HasValue;
+            || Transparent.HasValue
+            || FullResolution == true;
     }
 
     /// <summary>

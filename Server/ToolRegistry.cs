@@ -382,8 +382,16 @@ namespace AkerMcp.Server
         }
 
         // Captures one frame (engine-internal preferred, OS-level fallback) and returns
-        // it normalized to JPEG. Shared by take_screenshot and capture_sequence.
+        // it normalized to JPEG. Used by capture_sequence.
         private async Task<(byte[]? jpeg, string? error)> CaptureFrameJpeg(JsonElement? args, CancellationToken ct)
+        {
+            var (_, jpeg, error) = await CaptureFrame(args, ct);
+            return (jpeg, error);
+        }
+
+        // Captures one frame returning BOTH the original full-resolution bytes (for lossless PNG save_path)
+        // and the normalized JPEG preview for the model.
+        private async Task<(byte[]? raw, byte[]? jpeg, string? error)> CaptureFrame(JsonElement? args, CancellationToken ct)
         {
             // Strategy 1: engine-internal capture (highest quality). With focus_object, under a method of its own: a
             // plugin older than it says "Unknown method" rather than ignoring the argument and returning a view that
@@ -391,7 +399,7 @@ namespace AkerMcp.Server
             var focus = ReadString(args, "focus_object");
             var framed = !string.IsNullOrWhiteSpace(focus);
             if (!framed && args is JsonElement a && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("focus_object", out _))
-                return (null, "focus_object is empty: name the scene path of the object to frame (e.g. '/Player').");
+                return (null, null, "focus_object is empty: name the scene path of the object to frame (e.g. '/Player').");
             var method = framed ? IpcConstants.Methods.TakeFramedScreenshot : IpcConstants.Methods.TakeScreenshot;
             var engineResult = await _engine.ForwardBinaryToolCall(method, args, ct, timeoutMs: 65_000);
 
@@ -405,32 +413,19 @@ namespace AkerMcp.Server
                 if (why.StartsWith($"InvalidOperationException: Unknown method: {method}", StringComparison.Ordinal))
                     why = "the engine's AkerMCP plugin is older than focus_object; update the plugin";
                 why = why.Replace(method, "take_screenshot").TrimEnd('.', ' ');
-                return (null, $"Screenshot with focus_object failed: {why}.");
+                return (null, null, $"Screenshot with focus_object failed: {why}.");
             }
 
             if (rawImage == null)
             {
-                // Fall back to OS-level capture whenever the engine returned no image —
-                // not only when it's NOT_SUPPORTED, but also when the internal capture
-                // FAILED or TIMED OUT. (Stride's embedded editor game pauses its loop
-                // when Game Studio isn't the foreground window, so the back-buffer
-                // readback never runs — exactly the situation during MCP use. OS-level
-                // PrintWindow captures background/occluded windows, so it still works.)
-                //
-                // Unless the engine was not failing but refusing. An adapter that gates the
-                // agent's access returns no image on purpose, and it returns it the same way
-                // an adapter with no capture at all does; falling back then hands over the
-                // very picture the editor declined to take. So the policy is asked first, and
-                // only here — the engine's own capture above already answered to it. A plugin that said so
-                // outright (CONSENT_DECLINED) is final, with its own reason.
                 if (engineResult.ErrorCode == IpcConstants.ErrorCodes.ConsentDeclined)
-                    return (null, engineResult.Error ?? "Screenshot refused by the editor's consent policy.");
+                    return (null, null, engineResult.Error ?? "Screenshot refused by the editor's consent policy.");
                 if (await _consent.Refuse("Screenshot", ct) is { } refusal)
-                    return (null, refusal);
+                    return (null, null, refusal);
 
                 var capture = PlatformScreenCapture.Current;
                 if (capture == null)
-                    return (null,
+                    return (null, null,
                         engineResult.ErrorCode == IpcConstants.ErrorCodes.NotSupported
                             ? PlatformScreenCapture.UnsupportedPlatformMessage
                             : $"Screenshot failed: {engineResult.Error ?? "unknown error"}");
@@ -442,12 +437,17 @@ namespace AkerMcp.Server
                 // same routing capture_sequence and send_input already make after enter_play.
                 if (!string.IsNullOrWhiteSpace(_gameWindowTitle)
                     && string.Equals(ReadString(args, "view"), "game", StringComparison.OrdinalIgnoreCase))
-                    return CaptureWindowJpeg(_gameWindowTitle!);
+                {
+                    var winRaw = capture.CaptureWindowByTitle(_gameWindowTitle!, out var winErr);
+                    if (winRaw == null) return (null, null, winErr ?? "Window capture failed.");
+                    try { return (winRaw, ImageProcessor.NormalizeToJpeg(winRaw), null); }
+                    catch (Exception ex) { return (null, null, $"Image processing failed: {ex.Message}"); }
+                }
 
                 var windowText = await _engine.ForwardResourceRead(
                     IpcConstants.Methods.GetWindowInfo, ct);
                 if (string.IsNullOrEmpty(windowText) || windowText.StartsWith("Error:"))
-                    return (null, "Cannot capture: engine window info unavailable.");
+                    return (null, null, "Cannot capture: engine window info unavailable.");
 
                 JsonElement windowInfo;
                 try
@@ -456,20 +456,23 @@ namespace AkerMcp.Server
                 }
                 catch (Exception ex)
                 {
-                    return (null, $"Failed to parse window info: {ex.Message}");
+                    return (null, null, $"Failed to parse window info: {ex.Message}");
                 }
 
                 if (!windowInfo.TryGetProperty("pid", out var pidElement))
-                    return (null, "Window info missing 'pid'.");
+                    return (null, null, "Window info missing 'pid'.");
                 var pid = pidElement.GetInt32();
                 if (pid <= 0)
                 {
-                    // An engine in another process that knows its window by title only (a page does not know its
-                    // browser's pid): that window, by the title the engine gave. Without one, nothing is guessed.
                     var named = windowInfo.TryGetProperty("windowTitle", out var wt) ? wt.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(named))
-                        return CaptureWindowJpeg(named!);
-                    return (null, "Cannot capture: the engine reports no window of its own (a remote engine whose plug " +
+                    {
+                        var winRaw = capture.CaptureWindowByTitle(named!, out var winErr);
+                        if (winRaw == null) return (null, null, winErr ?? "Window capture failed.");
+                        try { return (winRaw, ImageProcessor.NormalizeToJpeg(winRaw), null); }
+                        catch (Exception ex) { return (null, null, $"Image processing failed: {ex.Message}"); }
+                    }
+                    return (null, null, "Cannot capture: the engine reports no window of its own (a remote engine whose plug " +
                                   "does not capture). capture_window takes a window by its title.");
                 }
 
@@ -479,17 +482,17 @@ namespace AkerMcp.Server
 
                 rawImage = capture.CaptureMainWindow(pid, titlePrefix, out var captureError);
                 if (rawImage == null || rawImage.Length == 0)
-                    return (null, captureError ?? "OS-level capture failed.");
+                    return (null, null, captureError ?? "OS-level capture failed.");
             }
 
             // Normalize: resize + JPEG, pure managed on every OS (ImageProcessor).
             try
             {
-                return (ImageProcessor.NormalizeToJpeg(rawImage), null);
+                return (rawImage, ImageProcessor.NormalizeToJpeg(rawImage), null);
             }
             catch (Exception ex)
             {
-                return (null, $"Image processing failed: {ex.Message}");
+                return (null, null, $"Image processing failed: {ex.Message}");
             }
         }
 

@@ -46,6 +46,7 @@ namespace AkerMcp.Client
                 ViewTransform = ReadOptString(args, "view_transform"),
                 Camera = ReadOptString(args, "camera"),
                 Transparent = ReadOptBool(args, "transparent"),
+                FullResolution = ReadOptBool(args, "full_resolution") ?? (!string.IsNullOrWhiteSpace(ReadOptString(args, "save_path")) ? true : (bool?)null),
             };
 
             // Engines with rich capture options (e.g. Blender over remote) handle framing and render overrides directly.

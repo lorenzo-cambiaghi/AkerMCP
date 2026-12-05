@@ -12,7 +12,7 @@
 //   node plugs/blender/test/launcher_e2e.mjs [--server <AkerMcp.Server.dll>] [--blender <exe|4.5>]
 import { spawn } from 'node:child_process';
 import { createInterface } from 'node:readline';
-import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -54,6 +54,19 @@ const readGlbJson = (filePath) => {
   if (buf.subarray(0, 4).toString('latin1') !== 'glTF') return null;
   const jsonLen = buf.readUInt32LE(12);
   return JSON.parse(buf.subarray(20, 20 + jsonLen).toString('utf8'));
+};
+const readPngSize = (filePath) => {
+  const buf = readFileSync(filePath);
+  const sig = Buffer.from([0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A]);
+  if (buf.length < 24 || !buf.subarray(0, 8).equals(sig)) return null;
+  return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20), bytes: buf.length };
+};
+
+const readGlbPosBounds = (filePath) => {
+  const gltf = readGlbJson(filePath);
+  const posIdx = gltf?.meshes?.[0]?.primitives?.[0]?.attributes?.POSITION;
+  const acc = typeof posIdx === 'number' ? gltf.accessors?.[posIdx] : null;
+  return acc ? { min: acc.min, max: acc.max } : null;
 };
 
 let detectedBlenderExe = null;
@@ -132,12 +145,15 @@ check('concurrent per-call engine routing isolates kit-a and kit-b without colli
   && qB.text.includes('/TreeCrown') && !qB.text.includes('/TileGrass'),
   `${qA.text} | ${qB.text}`);
 
-// 3. Build a soft-toon cushion tile in kit-a with bevel + subsurf + vertex color attribute, then inspect mesh QA
+// 3. Build a soft-toon cushion tile in kit-a with bevel + subsurf + vertex color attribute + mathutils.noise displacement
 const buildTile = json((await call('execute', {
   engine: 'kit-a',
   code: [
     "obj = D.objects['TileGrass']",
     "obj.location = (3.0, 4.0, 0.0)",
+    "for v in obj.data.vertices:",
+    "    v.co += mathutils.noise.noise_vector(v.co * 0.73 + Vector((0.11, 0.23, 0.37))) * 0.15",
+    "obj.data.update()",
     "bev = obj.modifiers.new('Bevel', 'BEVEL'); bev.width = 0.2; bev.segments = 3",
     "sub = obj.modifiers.new('Subsurf', 'SUBSURF'); sub.levels = 1; sub.render_levels = 1",
     "col = obj.data.color_attributes.new('Col', 'BYTE_COLOR', 'CORNER')",
@@ -147,6 +163,18 @@ const buildTile = json((await call('execute', {
   ].join('\n'),
 })).text);
 check('execute builds modified mesh with vertex color attribute (using return)', buildTile?.success === true && buildTile?.returnValue === 'TileGrass', JSON.stringify(buildTile));
+
+// 3b. Importing a module inside execute leaves NO __pycache__ behind (sys.dont_write_bytecode = True)
+const modDir = join(work, 'pymod');
+mkdirSync(modDir, { recursive: true });
+writeFileSync(join(modDir, 'kit_helper.py'), 'VALUE = 12345\n', 'utf8');
+const modImport = json((await call('execute', {
+  engine: 'kit-b',
+  code: `import sys\nsys.path.insert(0, ${JSON.stringify(modDir)})\nimport kit_helper\nreturn kit_helper.VALUE`,
+})).text);
+check('execute importing a local module leaves no __pycache__ (sys.dont_write_bytecode)',
+  modImport?.success === true && String(modImport?.returnValue) === '12345' && !existsSync(join(modDir, '__pycache__')),
+  `${JSON.stringify(modImport)} | pycache=${existsSync(join(modDir, '__pycache__'))}`);
 
 const qa = await call('inspect', { engine: 'kit-a', target: '/TileGrass', include_methods: true });
 check('inspect exposes game mesh QA (triangles, uv_layers, color_attributes, bounds, export_batch, create_lod, bake_textures)',
@@ -167,6 +195,21 @@ const vtAfter = json((await call('execute', { engine: 'kit-a', code: "(C.scene.v
 check('take_screenshot supports focus_object, view_transform=Standard, render_engine=WORKBENCH, width/height and restores scene settings',
   !shotFocus.error && shotFocus.images.length === 1 && vtBefore === 'AgX' && String(vtAfter).includes('AgX') && String(vtAfter).includes('BLENDER_EEVEE'),
   `${shotFocus.text} | before=${vtBefore} after=${vtAfter}`);
+
+// 4b. take_screenshot with save_path saves full-resolution lossless PNG (not capped to 1280px, not JPEG)
+await call('execute', { engine: 'kit-a', code: 'C.scene.render.resolution_x = 1600; C.scene.render.resolution_y = 900; C.scene.render.resolution_percentage = 100' });
+const savedPngPath = join(work, 'shots', 'compare-full.png');
+const shotSaved = await call('take_screenshot', {
+  engine: 'kit-a',
+  focus_object: '/TileGrass',
+  render_engine: 'WORKBENCH',
+  save_path: savedPngPath,
+});
+const pngInfo = existsSync(savedPngPath) ? readPngSize(savedPngPath) : null;
+check('take_screenshot save_path writes full-resolution lossless PNG (1600x900) and still returns inline preview',
+  !shotSaved.error && shotSaved.images.length === 1 && shotSaved.text.includes('Saved full-resolution PNG')
+  && pngInfo?.width === 1600 && pngInfo?.height === 900,
+  `${shotSaved.text} | png=${JSON.stringify(pngInfo)}`);
 
 // 5. Game-ready export_glb: vertex_color ACTIVE (linear) vs NONE (no COLOR_0 leak!)
 const glbActive = join(work, 'out', 'tile-active.glb');
@@ -245,10 +288,12 @@ const exportedScript = json((await call('call_method', {
   engine: 'kit-a',
   target: '/Scene',
   method: 'export_script',
-  args: [scriptPath, { seed: 588, include_exports: true }],
+  args: [scriptPath, { seed: 42, include_exports: true }],
 })).text)?.result;
-check('export_script writes standalone deterministic rebuild script',
-  exportedScript?.self_contained === true && exportedScript?.seed === 588 && existsSync(scriptPath),
+const scriptSource = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : '';
+check('export_script writes standalone deterministic rebuild script (including mathutils.noise.seed_set)',
+  exportedScript?.self_contained === true && exportedScript?.seed === 42
+  && scriptSource.includes('mathutils.noise.seed_set(SEED)') && scriptSource.includes('sys.dont_write_bytecode = True'),
   JSON.stringify(exportedScript));
 
 const rebuildOut = join(work, 'rebuilt-headless');
@@ -260,9 +305,14 @@ const rebuildExit = await new Promise((res) => {
   createInterface({ input: p.stderr }).on('line', (l) => logs.push('err: ' + l));
   p.on('close', (code) => res({ code, logs }));
 });
-check('exported script rebuilds the kit from --factory-startup headless with zero MCP needed',
-  rebuildExit.code === 0 && existsSync(join(rebuildOut, 'TileGrass.glb')) && existsSync(join(rebuildOut, 'TileGrass-lod1.glb')),
-  `exit=${rebuildExit.code}\n${rebuildExit.logs.slice(-15).join('\n')}`);
+const origBounds = existsSync(join(batchDir, 'TileGrass.glb')) ? readGlbPosBounds(join(batchDir, 'TileGrass.glb')) : null;
+const rebuiltBounds = existsSync(join(rebuildOut, 'TileGrass.glb')) ? readGlbPosBounds(join(rebuildOut, 'TileGrass.glb')) : null;
+check('exported script rebuilds the kit from --factory-startup headless with identical mathutils.noise geometry',
+  rebuildExit.code === 0
+  && existsSync(join(rebuildOut, 'TileGrass.glb')) && existsSync(join(rebuildOut, 'TileGrass-lod1.glb'))
+  && origBounds != null && rebuiltBounds != null
+  && JSON.stringify(origBounds) === JSON.stringify(rebuiltBounds),
+  `exit=${rebuildExit.code} orig=${JSON.stringify(origBounds)} rebuilt=${JSON.stringify(rebuiltBounds)}\n${rebuildExit.logs.slice(-15).join('\n')}`);
 
 // 9. .blend scene files (save_scene, open_scene refuses delta export_script, new_scene resets clean)
 const blendPath = join(work, 'kit.blend');

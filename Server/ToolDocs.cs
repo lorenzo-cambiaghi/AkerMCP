@@ -49,12 +49,11 @@ namespace AkerMcp.Server
                 "without recompiling. Warnings are capped at 10; errors_only skips them.",
 
             ["take_screenshot"] =
-                "Screenshot of the editor as JPEG (max 1920 px, quality 85). view='game' (default) is " +
-                "what the player sees, 'scene' is the editor view with gizmos. focus_object frames " +
-                "that object for this capture and restores the view (Unity, Blender). On Blender, " +
-                "view_transform defaults to 'Standard' for accurate colour comparison against references " +
-                "(pass 'AgX', 'Filmic' or 'scene' to override), with optional render_engine, width, height, " +
-                "samples, camera and transparent.",
+                "Screenshot of the editor as JPEG (max 1920 px, quality 85). Pass save_path to also save " +
+                "the full-resolution lossless PNG to disk (no 1280px cap or JPEG compression) for pixel-accurate " +
+                "reference comparison. view='game' (default) or 'scene'; focus_object frames an object (Unity, Blender). " +
+                "On Blender, view_transform defaults to 'Standard' (override with 'AgX', 'Filmic' or 'scene'), " +
+                "with optional render_engine, width, height, samples, camera and transparent.",
 
             // ---- scene: edit ---------------------------------------------------
             ["set_properties"] =

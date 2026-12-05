@@ -389,6 +389,7 @@ namespace AkerMcp.Server.Remote
             if (!string.IsNullOrWhiteSpace(options.ViewTransform)) payload["view_transform"] = options.ViewTransform;
             if (!string.IsNullOrWhiteSpace(options.Camera)) payload["camera"] = options.Camera;
             if (options.Transparent.HasValue) payload["transparent"] = options.Transparent.Value;
+            if (options.FullResolution == true) payload["full_resolution"] = true;
             return Decode(_session.CallSync("capture", payload, RemoteTimeouts.Capture));
         }
 

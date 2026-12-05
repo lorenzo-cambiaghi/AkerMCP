@@ -7,11 +7,17 @@ import contextlib
 import fnmatch
 import math
 import os
+import random
+import sys
 import tempfile
 import time
 
+# Prevent `execute` scripts that import local project modules from leaving stray `__pycache__` directories in git repos.
+sys.dont_write_bytecode = True
+
 import bpy
 import mathutils
+import mathutils.noise
 
 from . import exporters
 from .core import rpc, script
@@ -733,7 +739,7 @@ def capture(params):
     focus_object = params.get("focus_object")
     has_render_overrides = any(
         params.get(k) is not None
-        for k in ("focus_object", "view_transform", "render_engine", "width", "height", "samples", "camera", "transparent")
+        for k in ("focus_object", "view_transform", "render_engine", "width", "height", "samples", "camera", "transparent", "full_resolution")
     )
 
     fd, path = tempfile.mkstemp(prefix="akermcp-", suffix=".png")
@@ -826,7 +832,7 @@ def _render_camera(params):
                 if req_h is not None:
                     render.resolution_y = max(64, min(4096, int(req_h)))
                 render.resolution_percentage = 100
-            else:
+            elif not params.get("full_resolution"):
                 width = render.resolution_x * render.resolution_percentage / 100
                 if width > 1280:
                     render.resolution_percentage = max(1, int(100 * 1280 / render.resolution_x))
@@ -925,13 +931,29 @@ class Playback:
 # The engine, for the core
 # ---------------------------------------------------------------------------------------------------------------------
 
+def _seed_rngs(seed):
+    """Seeds Python's random, Blender's mathutils.noise, and numpy (if installed) so live sessions match exported scripts."""
+    random.seed(seed)
+    try:
+        mathutils.noise.seed_set(seed)
+    except Exception:
+        pass
+    try:
+        import numpy as _np
+        _np.random.seed(seed)
+    except ImportError:
+        pass
+
+
 class BlenderEngine:
     """What the core's Plug serves: Blender's hello, its methods, and the timeline's clock at every update()."""
 
     def __init__(self):
+        sys.dont_write_bytecode = True
         self._play = Playback()
         blend_base = os.environ.get("AKER_MCP_BLEND_BASE") or (bpy.data.filepath or None)
         self._recorder = SessionRecorder(blend_base=blend_base)
+        _seed_rngs(self._recorder.seed)
 
     def hello(self):
         project = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else None
@@ -977,6 +999,7 @@ class BlenderEngine:
         if method == "scene.new":
             bpy.ops.wm.read_factory_settings(use_empty=False)
             self._recorder.reset_clean(empty=False)
+            _seed_rngs(self._recorder.seed)
             save_path = p.get("savePath")
             if save_path:
                 full = exporters._export_path(save_path, ".blend")

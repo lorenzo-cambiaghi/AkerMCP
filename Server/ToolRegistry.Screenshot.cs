@@ -31,7 +31,8 @@ namespace AkerMcp.Server
                         ""height"": { ""type"": ""integer"", ""description"": ""Render height in pixels"" },
                         ""samples"": { ""type"": ""integer"", ""description"": ""Render sample count"" },
                         ""camera"": { ""type"": ""string"", ""description"": ""Camera scene path to render from (Blender)"" },
-                        ""transparent"": { ""type"": ""boolean"", ""description"": ""Transparent background (Blender)"" }
+                        ""transparent"": { ""type"": ""boolean"", ""description"": ""Transparent background (Blender)"" },
+                        ""save_path"": { ""type"": ""string"", ""description"": ""Optional file path to save the full-resolution lossless PNG"" }
                     }
                 }"),
                 HandleTakeScreenshot);
@@ -39,15 +40,39 @@ namespace AkerMcp.Server
 
         private async Task<ToolResult> HandleTakeScreenshot(JsonElement? args, CancellationToken ct)
         {
-            var (jpeg, error) = await CaptureFrameJpeg(args, ct);
-            if (jpeg == null)
+            string? savePath = null;
+            if (args is JsonElement a && a.ValueKind == JsonValueKind.Object && a.TryGetProperty("save_path", out var sp))
+            {
+                savePath = sp.ValueKind == JsonValueKind.String ? sp.GetString()?.Trim() : null;
+                if (string.IsNullOrWhiteSpace(savePath))
+                    return ToolResult.Error("save_path is empty: provide a target file path (e.g. 'C:/tmp/preview.png').");
+            }
+
+            var (rawImage, jpeg, error) = await CaptureFrame(args, ct);
+            if (jpeg == null || rawImage == null)
                 return ToolResult.Error(error ?? "Screenshot failed.");
 
-            var base64 = Convert.ToBase64String(jpeg);
-            return new ToolResult
+            var content = new List<ContentItem>();
+            if (savePath != null)
             {
-                Content = new List<ContentItem> { ContentItem.FromImage(base64, "image/jpeg") }
-            };
+                try
+                {
+                    var fullPath = System.IO.Path.GetFullPath(savePath);
+                    var dir = System.IO.Path.GetDirectoryName(fullPath);
+                    if (!string.IsNullOrEmpty(dir))
+                        System.IO.Directory.CreateDirectory(dir);
+                    var (png, w, h) = ImageProcessor.EnsurePng(rawImage);
+                    System.IO.File.WriteAllBytes(fullPath, png);
+                    content.Add(ContentItem.FromText($"Saved full-resolution PNG ({w}x{h}, {png.Length} bytes) to {fullPath}"));
+                }
+                catch (Exception ex)
+                {
+                    return ToolResult.Error($"Failed to save PNG to '{savePath}': {ex.Message}");
+                }
+            }
+
+            content.Add(ContentItem.FromImage(Convert.ToBase64String(jpeg), "image/jpeg"));
+            return new ToolResult { Content = content };
         }
     }
 }
