@@ -27,7 +27,7 @@ aker-mcp blender --name lookdev --blend C:/my-game/work/kit.blend
    - Check `engine_status` to confirm `serverVersion` (`>= 1.9.0`) and see all running instances.
    - Build geometry with `execute` (`engine: "island-props"`).
    - Inspect mesh QA with `inspect` (`data.triangles`, `data.uv_layers`, `data.color_attributes`, `bounds_min`/`bounds_max`, `has_unapplied_scale`).
-   - Render a colour-accurate comparison shot with `take_screenshot`:
+   - Render a colour-accurate comparison shot with `take_screenshot` (pass `save_path` to also write the full-resolution lossless PNG to disk for pixel-accurate comparison against the reference):
      ```json
      {
        "engine": "island-props",
@@ -35,7 +35,8 @@ aker-mcp blender --name lookdev --blend C:/my-game/work/kit.blend
        "view_transform": "Standard",
        "render_engine": "EEVEE",
        "width": 1024,
-       "height": 1024
+       "height": 1024,
+       "save_path": "C:/my-game/out/oak-preview.png"
      }
      ```
      (`view_transform` defaults to `"Standard"` on Blender so albedo colours match game output instead of AgX tone-mapping;
@@ -114,9 +115,9 @@ or `bootstrap.py`'s loop (`--background`).
 | Values | Vectors and Eulers `{x, y, z}`, colours `{r, g, b, a}` (a partial object keeps the other components), a datablock its name: `set_property active_material "Red"`. |
 | Export & asset methods | `export_glb(path, options)`, `export_fbx(path, options)`, `export_batch(output_dir, options)`, `export_script(path, options)`, `get_history()`, `clear_history()`, `apply_transforms(loc, rot, scale)`, `create_lod(ratio, name, apply_existing)`, `bake_textures(output_dir, options)`. |
 | Object methods | `add_modifier(type, name)`, `apply_modifier(name)`, `assign_material(name, create)`, `shade_smooth`, `shade_flat`, `look_at({x,y,z})`, `duplicate(name)`. |
-| `execute` | Python. `bpy`, `C`, `D`, `mathutils` (and `Vector`, `Euler`, `Matrix`, `Quaternion`, `Color`), `scene`, `find(path)`, `path_of(obj)`, `log(...)`. The last line's value is returned, or `return x` anywhere; `print` goes to the output. Past `timeout_ms` the script is stopped at its next line. Each successful script is recorded for `export_script` and pushed to undo (GUI). |
+| `execute` | Python (`sys.dont_write_bytecode = True`, so importing local project modules never leaves `__pycache__` behind). `bpy`, `C`, `D`, `mathutils` (`mathutils.noise` seeded deterministically), `Vector`, `Euler`, `Matrix`, `Quaternion`, `Color`, `scene`, `find(path)`, `path_of(obj)`, `log(...)`. The last line's value is returned, or `return x` anywhere; `print` goes to the output. Past `timeout_ms` the script is stopped at its next line. Each successful script is recorded for `export_script` and pushed to undo (GUI). |
 | Probes | `sample_state`, `assert_state` and `playtest` take Python expressions: `D.objects['Cube'].location.z`. |
-| Screenshots | `take_screenshot` renders with `view_transform: "Standard"` by default (pass `"AgX"`, `"Filmic"`, `"Raw"` or `"scene"` to override), plus optional `render_engine` (`EEVEE`, `WORKBENCH`, `CYCLES`), `width`, `height`, `samples`, `camera`, `transparent`, and `focus_object` (frames an object with a temporary 3/4 isometric camera). All scene settings are restored afterwards. |
+| Screenshots | `take_screenshot` renders with `view_transform: "Standard"` by default (pass `"AgX"`, `"Filmic"`, `"Raw"` or `"scene"` to override), plus optional `save_path` (saves the full-resolution lossless PNG on disk without the 1280px preview cap), `render_engine` (`EEVEE`, `WORKBENCH`, `CYCLES`), `width`, `height`, `samples`, `camera`, `transparent`, and `focus_object` (frames an object with a temporary 3/4 isometric camera). All scene settings are restored afterwards. |
 | Scene files | `new_scene` (resets to clean `--factory-startup` + resets session recorder), `open_scene` (`.blend`), `save_scene` (`.blend`). |
 | Play | The timeline: `enter_play` plays it at the scene's frame rate, `set_play_pause` holds it, `play_step` moves it by frames, `exit_play` goes back to the frame it started from. |
 | Selection, console | `select`/`get_selection` are the active object. What Blender prints on stderr reaches `get_console_logs` as errors. |
