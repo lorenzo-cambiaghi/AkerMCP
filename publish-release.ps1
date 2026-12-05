@@ -110,12 +110,19 @@ if (-not $SkipBuild) {
     }
     # build-package runs 'dotnet clean -c Release', which fails with MSB3027 halfway through
     # while an MCP session keeps the Release server running. Say so before starting.
-    $releaseExe = [IO.Path]::GetFullPath("$repoRoot\Server\bin\Release")
-    $locking = Get-Process AkerMcp.Server -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -and $_.Path.StartsWith($releaseExe, [StringComparison]::OrdinalIgnoreCase) }
-    if ($locking) {
-        throw "AkerMcp.Server (Release) is running as PID $($locking.Id -join ', ') - an MCP session holds the exe. " +
-              "Close those sessions (or stop the processes) before building."
+    # Run as the exe, or as 'dotnet ...\AkerMcp.Server.dll' (a bridge started by hand, `aker-mcp remote`): both hold it.
+    $releaseDir = [IO.Path]::GetFullPath("$repoRoot\Server\bin\Release")
+    $releaseFwd = $releaseDir.Replace('\', '/')
+    $locking = @(Get-CimInstance Win32_Process -Filter "Name='AkerMcp.Server.exe' OR Name='dotnet.exe'" -ErrorAction SilentlyContinue |
+        Where-Object {
+            ($_.ExecutablePath -and $_.ExecutablePath.StartsWith($releaseDir, [StringComparison]::OrdinalIgnoreCase)) -or
+            ($_.Name -eq 'dotnet.exe' -and $_.CommandLine -and
+             ($_.CommandLine.IndexOf($releaseDir, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+              $_.CommandLine.IndexOf($releaseFwd, [StringComparison]::OrdinalIgnoreCase) -ge 0))
+        })
+    if ($locking.Count -gt 0) {
+        throw "AkerMcp.Server (Release) is running as PID $(($locking | ForEach-Object ProcessId) -join ', ') - an MCP " +
+              "session or a bridge holds Server\bin\Release. Close those sessions (or stop the processes) before building."
     }
 }
 
