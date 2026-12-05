@@ -1242,6 +1242,21 @@ namespace AkerMcp.Loopback
             Check("unknown per-call 'engine' reports server version and launch hint",
                 unknownTarget.IsError && Text(unknownTarget).Contains("aker-mcp blender"), Text(unknownTarget));
 
+            // The gate a call waits on follows the engine, not how the call names it: the engine's name, its pipe, and no
+            // name while it is the session's engine share one, so two agents never drive one engine at once; another
+            // engine has its own. engine_status's `engine` is a pin, not a target: it waits with the session.
+            JsonElement GateCall(string tool, object args) => JsonSerializer.SerializeToElement(new { name = tool, arguments = args });
+            var loopPipe = EngineConnection.DiscoverEngines().Find(e => e.Is("LoopbackGame"))?.Pipe;
+            var gByName = reg.GateKey(GateCall("query", new { engine = "LoopbackGame" }));
+            var gByPipe = reg.GateKey(GateCall("query", new { engine = loopPipe }));
+            var gSession = reg.GateKey(GateCall("query", new { }));
+            var gPin = reg.GateKey(GateCall("engine_status", new { engine = "ZebraGame" }));
+            var gZebra = reg.GateKey(GateCall("query", new { engine = "ZebraGame" }));
+            Check("one engine, one gate however a call names it (name, pipe, the session's); another engine has its own",
+                loopPipe != null && gByName.StartsWith("pipe:") && gByName == gByPipe && gByName == gSession
+                && gPin == gSession && gZebra.StartsWith("pipe:") && gZebra != gByName,
+                $"name={gByName} pipe={gByPipe} session={gSession} pin={gPin} zebra={gZebra}");
+
             // Embedded Blender plug extraction: `aker-mcp blender` works from any binary without a git checkout.
             var stageTmp = System.IO.Path.Combine(System.IO.Path.GetTempPath(), "aker-blender-stage-" + Guid.NewGuid().ToString("N"));
             try
@@ -1271,6 +1286,19 @@ namespace AkerMcp.Loopback
                 && savedShot.Content.Any(c => c.Type == "image" && c.MimeType == "image/jpeg")
                 && pngBytes.Length >= 24 && pngBytes[0] == 0x89 && pngBytes[1] == 0x50 && pngBytes[2] == 0x4E && pngBytes[3] == 0x47,
                 $"{Text(savedShot)} | len={pngBytes.Length}");
+
+            // A read-only tool writes only a PNG of its own: a relative path, another extension and a file that is not a
+            // PNG are refused before anything is captured, and that file is left byte for byte.
+            var notPng = System.IO.Path.Combine(iso, "shots", "notes.png");
+            System.IO.File.WriteAllText(notPng, "my notes, not an image");
+            var relShot = await Call(reg, "take_screenshot", new { engine = "LoopbackGame", save_path = "shots/rel.png" });
+            var txtShot = await Call(reg, "take_screenshot", new { engine = "LoopbackGame", save_path = System.IO.Path.Combine(iso, "shots", "x.txt") });
+            var clobber = await Call(reg, "take_screenshot", new { engine = "LoopbackGame", save_path = notPng });
+            Check("take_screenshot save_path refuses a relative path, a file that is not .png, and overwriting a file that is not a PNG",
+                relShot.IsError && Text(relShot).Contains("absolute path")
+                && txtShot.IsError && !System.IO.File.Exists(System.IO.Path.Combine(iso, "shots", "x.txt"))
+                && clobber.IsError && System.IO.File.ReadAllText(notPng) == "my notes, not an image",
+                $"{Text(relShot)} | {Text(txtShot)} | {Text(clobber)}");
 
             // The pin drops the live connection and reconnects once; when that attempt races the background retry loop the
             // answer is "the connection is still being made. Call engine_status again in a moment" — documented, and the

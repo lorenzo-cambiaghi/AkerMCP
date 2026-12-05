@@ -69,6 +69,35 @@ namespace AkerMcp.Server
         public void Dispose() => _pool.Dispose();
 
         /// <summary>
+        /// The gate a tools/call waits on (McpServer): the engine it will reach, by pipe. A label, a pid, a pipe, and no
+        /// name while that engine is the session's all give the same key, so calls to one engine stay one at a time
+        /// however they name it. A tool that targets no engine waits with the session's engine.
+        /// </summary>
+        public string GateKey(JsonElement callParams)
+        {
+            string? target = null;
+            if (callParams.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
+                && n.GetString() is { } name && _tools.TryGetValue(name, out var tool) && tool.UsesEngine
+                && callParams.TryGetProperty("arguments", out var a))
+                target = ReadString(a, "engine");
+            return GateKeyFor(target);
+        }
+
+        /// <summary>The gate key of a call naming <paramref name="target"/>, or the session's engine when null.</summary>
+        public string GateKeyFor(string? target)
+        {
+            if (!string.IsNullOrWhiteSpace(target))
+            {
+                var matching = EngineConnection.DiscoverEngines().FindAll(e => e.Is(target));
+                // None or several: the call fails when it is resolved, and waits on a gate of its own until then.
+                return matching.Count == 1
+                    ? "pipe:" + matching[0].Pipe.ToLowerInvariant()
+                    : "target:" + target!.Trim().ToLowerInvariant();
+            }
+            return _primaryEngine.ConnectedEngine is { } connected ? "pipe:" + connected.Pipe.ToLowerInvariant() : "session";
+        }
+
+        /// <summary>
         /// Keep only the tools a profile wants (see <see cref="ToolProfiles"/>). Registration
         /// stays complete and capability-driven; the profile is applied afterwards, so the
         /// loopback test keeps seeing the full surface. Returns (kept, dropped).
@@ -418,6 +447,19 @@ namespace AkerMcp.Server
 
             if (rawImage == null)
             {
+                // Fall back to OS-level capture whenever the engine returned no image —
+                // not only when it's NOT_SUPPORTED, but also when the internal capture
+                // FAILED or TIMED OUT. (Stride's embedded editor game pauses its loop
+                // when Game Studio isn't the foreground window, so the back-buffer
+                // readback never runs — exactly the situation during MCP use. OS-level
+                // PrintWindow captures background/occluded windows, so it still works.)
+                //
+                // Unless the engine was not failing but refusing. An adapter that gates the
+                // agent's access returns no image on purpose, and it returns it the same way
+                // an adapter with no capture at all does; falling back then hands over the
+                // very picture the editor declined to take. So the policy is asked first, and
+                // only here — the engine's own capture above already answered to it. A plugin that said so
+                // outright (CONSENT_DECLINED) is final, with its own reason.
                 if (engineResult.ErrorCode == IpcConstants.ErrorCodes.ConsentDeclined)
                     return (null, null, engineResult.Error ?? "Screenshot refused by the editor's consent policy.");
                 if (await _consent.Refuse("Screenshot", ct) is { } refusal)
@@ -464,6 +506,8 @@ namespace AkerMcp.Server
                 var pid = pidElement.GetInt32();
                 if (pid <= 0)
                 {
+                    // An engine in another process that knows its window by title only (a page does not know its
+                    // browser's pid): that window, by the title the engine gave. Without one, nothing is guessed.
                     var named = windowInfo.TryGetProperty("windowTitle", out var wt) ? wt.GetString() : null;
                     if (!string.IsNullOrWhiteSpace(named))
                     {

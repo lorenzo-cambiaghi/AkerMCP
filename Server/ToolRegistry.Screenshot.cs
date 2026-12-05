@@ -32,7 +32,7 @@ namespace AkerMcp.Server
                         ""samples"": { ""type"": ""integer"", ""description"": ""Render sample count"" },
                         ""camera"": { ""type"": ""string"", ""description"": ""Camera scene path to render from (Blender)"" },
                         ""transparent"": { ""type"": ""boolean"", ""description"": ""Transparent background (Blender)"" },
-                        ""save_path"": { ""type"": ""string"", ""description"": ""Optional file path to save the full-resolution lossless PNG"" }
+                        ""save_path"": { ""type"": ""string"", ""description"": ""Absolute .png path: the capture at full size, lossless"" }
                     }
                 }"),
                 HandleTakeScreenshot);
@@ -46,6 +46,13 @@ namespace AkerMcp.Server
                 savePath = sp.ValueKind == JsonValueKind.String ? sp.GetString()?.Trim() : null;
                 if (string.IsNullOrWhiteSpace(savePath))
                     return ToolResult.Error("save_path is empty: provide a target file path (e.g. 'C:/tmp/preview.png').");
+                // take_screenshot is a read-only tool, and clients treat it as one: what it writes is a PNG of its own,
+                // at a path that says where, never some other file a mistyped path names. A relative path would land
+                // in the server's working folder, which the AI does not know.
+                if (!System.IO.Path.IsPathFullyQualified(savePath!) || !savePath!.EndsWith(".png", StringComparison.OrdinalIgnoreCase))
+                    return ToolResult.Error($"save_path takes an absolute path to a .png file (e.g. 'C:/tmp/preview.png'), not '{savePath}'.");
+                if (System.IO.File.Exists(savePath) && !ImageProcessor.IsPngFile(savePath))
+                    return ToolResult.Error($"save_path '{savePath}' is a file that is not a PNG: it was left as it is. Pick another path.");
             }
 
             var (rawImage, jpeg, error) = await CaptureFrame(args, ct);

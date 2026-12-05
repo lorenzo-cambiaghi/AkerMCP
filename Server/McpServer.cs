@@ -28,10 +28,10 @@ namespace AkerMcp.Server
         // once the call it cancelled had already ended. Tool calls stay one at a time because
         // ToolRegistry keeps per-session state (the last capture, the game window) and two input
         // sequences must never interleave.
-        // Per-target execution gates: calls targeting the same engine (or default/OS tools) stay serialized so input
-        // sequences and capture anchors never interleave, while parallel agents passing distinct `engine` targets
-        // (e.g. two Blender instances) run concurrently without blocking one another.
-        private readonly SemaphoreSlim _defaultGate = new SemaphoreSlim(1, 1);
+        // One gate per engine, keyed by its pipe (ToolRegistry.GateKey): calls that reach one engine stay one at a time
+        // however they name it (label, pid, pipe, or nothing while it is the session's), so input sequences and capture
+        // anchors never interleave, while agents passing different `engine` targets (two Blender instances) run side by
+        // side. Tools that target no engine wait with the session's engine, as every call did before.
         private readonly ConcurrentDictionary<string, SemaphoreSlim> _engineGates =
             new ConcurrentDictionary<string, SemaphoreSlim>(StringComparer.OrdinalIgnoreCase);
         private readonly ConcurrentDictionary<string, CancellationTokenSource> _inFlight =
@@ -259,24 +259,16 @@ namespace AkerMcp.Server
                 case McpConstants.Methods.ResourcesRead:
                     if (paramsElement is not { ValueKind: JsonValueKind.Object } readParams)
                         throw new McpRequestException(JsonRpcErrorCodes.InvalidParams, "Missing params for resources/read");
-                    return await Exclusive(_defaultGate, () => _resourceRegistry.ReadResource(readParams, ct), ct).ConfigureAwait(false);
+                    return await Exclusive(Gate(_toolRegistry.GateKeyFor(null)), () => _resourceRegistry.ReadResource(readParams, ct), ct).ConfigureAwait(false);
 
                 default:
                     throw new McpRequestException(JsonRpcErrorCodes.MethodNotFound, $"Unknown method: {method}");
             }
         }
 
-        private SemaphoreSlim GateFor(JsonElement callParams)
-        {
-            if (callParams.TryGetProperty("name", out var n) && n.ValueKind == JsonValueKind.String
-                && string.Equals(n.GetString(), "engine_status", StringComparison.Ordinal))
-                return _defaultGate;
-            if (callParams.TryGetProperty("arguments", out var args) && args.ValueKind == JsonValueKind.Object
-                && args.TryGetProperty("engine", out var eng) && eng.ValueKind == JsonValueKind.String
-                && eng.GetString() is { Length: > 0 } target && !string.IsNullOrWhiteSpace(target))
-                return _engineGates.GetOrAdd(target.Trim(), _ => new SemaphoreSlim(1, 1));
-            return _defaultGate;
-        }
+        private SemaphoreSlim GateFor(JsonElement callParams) => Gate(_toolRegistry.GateKey(callParams));
+
+        private SemaphoreSlim Gate(string key) => _engineGates.GetOrAdd(key, _ => new SemaphoreSlim(1, 1));
 
         /// <summary>Runs work on the given gate, one call at a time. A call cancelled while it waits never starts.</summary>
         private static async Task<T> Exclusive<T>(SemaphoreSlim gate, Func<Task<T>> work, CancellationToken ct)

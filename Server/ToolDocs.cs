@@ -49,9 +49,9 @@ namespace AkerMcp.Server
                 "without recompiling. Warnings are capped at 10; errors_only skips them.",
 
             ["take_screenshot"] =
-                "Screenshot of the editor as JPEG (max 1920 px, quality 85). Pass save_path to also save " +
-                "the full-resolution lossless PNG to disk (no 1280px cap or JPEG compression) for pixel-accurate " +
-                "reference comparison. view='game' (default) or 'scene'; focus_object frames an object (Unity, Blender). " +
+                "Screenshot of the editor as JPEG (max 1920 px, quality 85). save_path (an absolute .png path) also " +
+                "writes the capture at its full size as a lossless PNG, for comparing against a reference. " +
+                "view='game' (default) or 'scene'; focus_object frames an object (Unity, Blender). " +
                 "On Blender, view_transform defaults to 'Standard' (override with 'AgX', 'Filmic' or 'scene'), " +
                 "with optional render_engine, width, height, samples, camera and transparent.",
 

@@ -78,6 +78,21 @@ namespace AkerMcp.Server
             && b[0] == 0x89 && b[1] == 0x50 && b[2] == 0x4E && b[3] == 0x47
             && b[4] == 0x0D && b[5] == 0x0A && b[6] == 0x1A && b[7] == 0x0A;
 
+        /// <summary>Whether the file on disk starts with the PNG signature (its first 8 bytes only).</summary>
+        public static bool IsPngFile(string path)
+        {
+            var head = new byte[8];
+            using var file = System.IO.File.OpenRead(path);
+            var read = 0;
+            while (read < head.Length)
+            {
+                var n = file.Read(head, read, head.Length - read);
+                if (n == 0) break;
+                read += n;
+            }
+            return read == head.Length && IsPng(head);
+        }
+
         /// <summary>
         /// A JPEG has no alpha: what is transparent in a capture is shown on black, shrunk or not. The colour of a fully
         /// transparent pixel used to come through when the image kept its size, and black when it was shrunk.
