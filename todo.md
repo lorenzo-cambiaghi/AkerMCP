@@ -87,6 +87,11 @@ not run inside an editor. First smoke test on each, in order of risk:
 
 ## Unity editor checks
 
+- [ ] **`FindObjectsSortMode` is obsolete in Unity 6000.6**: `UnitySceneGraph.cs`, `UnityOwnCopy.cs` and
+      `DynamicEvaluatorV2.cs` call the `FindObjectsByType` overloads that take it (CS0618, seen in the v1.9.0 build). Still
+      compiles. Before changing it, check from which Unity version the overloads without it exist: the older editors
+      the plugin runs in may need the old call behind a version define.
+
 `samples/unity/Assets/Editor/AkerMcpEditorChecks.cs` runs the adapter's undo mechanics inside a real
 Unity editor, where the loopback cannot reach. Requests go through the plugin's own dispatcher, and it
 cleans up after itself:
@@ -276,9 +281,15 @@ stderr tee, the frame put back on exit, the camera in place of a viewport there 
       past the bridge's 20 s once, and the server fell back to an OS capture of a window there was not. The bridge
       waits 60 s for a capture since v1.9.0; not seen again, not measured under load.
 - Not served: input, `create_sprite`/`create_sound`. A name with a `/` cannot be reached by path.
+- [ ] **A command-line script inside `execute`.** A Blender script that reads `sys.argv` when it runs (one written for
+      `blender --python x.py -- args`) needs a wrapper that sets `sys.argv` first: `execute` has no way to pass
+      arguments. Seen by an agent building a kit in December 2026.
+- [ ] **`execute` returned only what was printed**, the same agent said, where the last line's value comes back too
+      (`plugs/blender/test/e2e.mjs` checks it). Not reproduced: a last line that is an assignment, a `print` or an
+      `exec(open(...).read())` returns nothing, which may be what was seen. Needs the code that did it.
 
 **v1.9.0: `aker-mcp blender`, `engine` on every call.** Seen working on Windows with Blender 4.5.2 by
-`plugs/blender/test/launcher_e2e.mjs` (16 checks): two instances started by `aker-mcp blender --background --name`, driven
+`plugs/blender/test/launcher_e2e.mjs` (17 checks): two instances started by `aker-mcp blender --background --name`, driven
 side by side through one server by `engine`, and a call without it going to the session's Blender, or refused when the
 server has none yet; mesh checks in `inspect`;
 `take_screenshot` with the Standard view transform, a render engine, a size, `focus_object` and `save_path` (a 1600x900
