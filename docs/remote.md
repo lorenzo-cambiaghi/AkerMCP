@@ -109,10 +109,11 @@ error that names the fields it needs, and the plug may send it again.
 | (always) | `scene.*`, `node.*` |
 | `execute` | `execute`, `evaluate` |
 | `evaluate` | `evaluate` alone: probes without code. The server's `execute` then answers that the engine runs no code. |
-| `capture` | `capture` |
+| `capture` | `capture` (optional `focus_object`, `view_transform`, `render_engine`, `width`, `height`, `samples`, `camera`, `transparent`) |
 | `play` | `play.state`, `play.enter`, `play.exit`, `play.pause`, `play.step` |
 | `input` | `input.send` |
 | `selection` | `editor.selection.get`, `editor.selection.set` |
+| `scene_files` | `scene.current`, `scene.new`, `scene.open`, `scene.save` |
 | `sprite` | `import.sprite` |
 | `sound` | `import.sound` |
 
@@ -171,7 +172,7 @@ C# itself; for a plug it never does, since a JavaScript engine could not parse t
 
 | Method | Params | Result |
 |---|---|---|
-| `capture` | `{view: "game" or "scene"}` | `{mime: "image/png", data: "<base64>"}` |
+| `capture` | `{view: "game" or "scene", focus_object?, view_transform?, render_engine?, width?, height?, samples?, camera?, transparent?}` | `{mime: "image/png", data: "<base64>"}` |
 | `play.state` | | `{isPlaying, isPaused, time, frameCount, fps}` |
 | `play.enter`, `play.exit` | | the state after |
 | `play.pause` | `{paused}` | the state after |
@@ -232,12 +233,20 @@ frame on its main thread: the requests wait for it there, so the engine is never
 a scripting language its probes are `path` expressions, `/Player:position.y`, which `assert_state` and `playtest`
 compare like any other.
 
-## Blender: `plugs/blender`
+## Blender: `aker-mcp blender` and `plugs/blender`
 
-An addon in Python and the standard library ([`plugs/blender`](../plugs/blender/README.md)): the current scene's objects
-by their parent chain, their transform, modifiers, material and camera or light data as properties, `execute` and the
-probes in Python with `bpy`, the camera's render or the 3D viewport as screenshots, the timeline as play, and methods
-that export an object as GLB or FBX into a game project's folder. Requests run on Blender's main thread from a timer.
+Launch Blender directly without installing an addon:
+
+```
+aker-mcp blender [--background] [--name <label>] [--blend <file>] [--blender <exe|ver>] [--project <dir>] [--port <n>]
+```
+
+It starts the bridge, stages the embedded Python plug ([`plugs/blender`](../plugs/blender/README.md)), runs Blender with
+`--factory-startup` (built-in driver loop in `--background`, addon timer in GUI mode), and prints the instance label/PID
+so parallel agents can pass `engine: "<label>"` on every MCP tool call without colliding. Supports game-ready GLB/FBX
+export with linear colour-space reporting, batch kit export (`export_batch`), session-to-script recording
+(`export_script`), calibrated comparison renders (`view_transform: "Standard"` default, `focus_object`), `.blend` scene
+files (`scene_files`), LOD creation (`create_lod`), and Cycles texture baking (`bake_textures`).
 
 ## Unreal Editor: `plugs/unreal`
 
@@ -254,6 +263,7 @@ and its main-thread pump, execute and evaluate), each carrying a copy so that it
 
 ## Not bridged yet
 
-Scene files (`open_scene`, `save_scene`, `new_scene`), `refresh_scripts` and compile errors, builds, asset
-search and `focus_object` answer that the engine does not support them. `inspect` asks for children, properties,
-methods and components in separate calls; on a local socket each costs well under a millisecond.
+`refresh_scripts` and compile errors, builds, and asset search answer that the engine does not support them. `scene_files`
+(`open_scene`, `save_scene`, `new_scene`) and `focus_object` are supported by plugs that declare them (such as Blender).
+`inspect` asks for children, properties, methods and components in separate calls; on a local socket each costs well under
+a millisecond.
