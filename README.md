@@ -79,7 +79,7 @@ the probes of `sample_state`, `assert_state` and `playtest` in the engine's own 
 |---|---|---|---|---|---|
 | **[three.js](plugs/three/README.md)**: `aker-mcp three <url>` puts it in the page with nothing installed in the app, or `attach()` from its code | JavaScript | the page, its HTML included | the `requestAnimationFrame` loop, frozen and let through a frame at a time | the browser's own keys and mouse | end to end in a headless Chrome |
 | **[Unreal Editor](plugs/unreal/README.md)** (5.x), Python in the project's `Content/Python` | Python with `unreal` | the level viewport, with or without the editor's gizmos, or the game during Play In Editor | Play In Editor, with the game's own pause and exact frame steps | — | Unreal 5.8 |
-| **[Blender](plugs/blender/README.md)** (4.2+), an addon | Python with `bpy` | the camera's render or the 3D viewport | the timeline | — | Blender 4.5, with and without its window |
+| **[Blender](plugs/blender/README.md)** (4.2+): `aker-mcp blender` starts it with the plug, nothing installed, in the background or with its window; or an addon | Python with `bpy` | the camera's render (view transform, engine, size, an object framed) or the 3D viewport | the timeline | — | Blender 4.5, with and without its window, two at once |
 | **[C++](plugs/cpp/README.md)**: one header, `akermcp_plug.hpp`, for an engine of your own | none: probes are paths, `/Player:position.y` | what the engine renders | what the engine implements | what the engine implements | an example engine, built with MSVC |
 
 [How the bridge works](docs/remote.md), who may connect to it, and the protocol, to write a plug for another engine. All
