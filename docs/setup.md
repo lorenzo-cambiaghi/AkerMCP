@@ -4,7 +4,7 @@ The short version is in the [README](../README.md#quick-start-recommended). This
 
 Two steps: **(1)** install the adapter for your engine — Unity, Godot or Stride (they are peers; pick the one you use) — then **(2)** [connect your AI client](#connecting-an-ai-client) to the AkerMCP server, which is identical for all of them and finds whichever engine is running. For engines that are not C# editors (Unreal Editor, three.js, Blender, C++), see [Engines through the bridge](remote.md).
 
-> `setup`, `doctor`, the **Connect** button in Unity and the npm launcher came with **v1.7.0**; Godot's AkerMCP dock, Stride's **AkerMCP → AI clients** window and the Unity `#upm` git URL with **v1.8.0**. A v1.6.0 or older plugin: download the server and configure the client [by hand](#by-hand).
+> `setup`, `doctor`, the **Connect** button in Unity and the npm launcher came with **v1.7.0**; Godot's AkerMCP dock, Stride's **AkerMCP → AI clients** window and the Unity `#upm` git URL with **v1.8.0**; `aker-mcp blender` with **v1.9.0**. A v1.6.0 or older plugin: download the server and configure the client [by hand](#by-hand).
 
 ## Installing the plugin
 
@@ -27,7 +27,7 @@ Two steps: **(1)** install the adapter for your engine — Unity, Godot or Strid
 https://github.com/lorenzo-cambiaghi/AkerMCP.git#upm
 ```
 
-That URL follows every release. To stay on one release, add its tag instead, e.g. `…AkerMCP.git#upm-v1.8.0`. To update, install the git URL again from the same **+** menu, ending in the new tag (or in `#upm`): Unity replaces the installed one. **Check for updates** in the AkerMcp window names the tag. Then click **Update** next to each AI client, as after any plugin update.
+That URL follows every release. To stay on one release, add its tag instead, e.g. `…AkerMCP.git#upm-v1.9.0`. To update, install the git URL again from the same **+** menu, ending in the new tag (or in `#upm`): Unity replaces the installed one. **Check for updates** in the AkerMcp window names the tag. Then click **Update** next to each AI client, as after any plugin update.
 
 Unity needs `git` on the PATH for git URLs. Install either the `.unitypackage` or the git URL in a project, not both. A package from a git URL cannot be edited, so if Unity reports *multiple precompiled assemblies with the same name*, because another package ships one of the plugin's DLLs (System.Text.Json, System.Memory…), use the `.unitypackage` instead, where the duplicate can be removed.
 
