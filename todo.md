@@ -273,8 +273,25 @@ stderr tee, the frame put back on exit, the camera in place of a viewport there 
 - [ ] **The addon by hand.** Installed from a zip, its preferences and its sidebar panel: registered by the test, never
       clicked. Blender 4.2 (the oldest it declares) and 5.x not run.
 - [ ] **The first EEVEE render** compiles its shaders: 6 s here, alone; with another heavy process on the machine it ran
-      past the bridge's 20 s once, and the server fell back to an OS capture of a window there was not.
-- Not served: input, `create_sprite`/`create_sound`, scene files. A name with a `/` cannot be reached by path.
+      past the bridge's 20 s once, and the server fell back to an OS capture of a window there was not. The bridge
+      waits 60 s for a capture since v1.9.0; not seen again, not measured under load.
+- Not served: input, `create_sprite`/`create_sound`. A name with a `/` cannot be reached by path.
+
+**v1.9.0: `aker-mcp blender`, `engine` on every call.** Seen working on Windows with Blender 4.5.2 by
+`plugs/blender/test/launcher_e2e.mjs` (16 checks): two instances started by `aker-mcp blender --background --name`, driven
+side by side through one server by `engine`, and a call without it going to the session's Blender, or refused when the
+server has none yet; mesh checks in `inspect`;
+`take_screenshot` with the Standard view transform, a render engine, a size, `focus_object` and `save_path` (a 1600x900
+PNG on disk); `export_glb` with the vertex colours and without (no `COLOR_0`); `create_lod`, `export_batch` with its
+manifest, `bake_textures`; `.blend` files saved, opened and new; `export_script` run again in a fresh headless Blender
+and giving the same bounds, `mathutils.noise` included; no `__pycache__` after an import in `execute`.
+
+- [ ] **OS-level input from two engines at once.** The gates are per engine: `send_input` falling back to the OS
+      (SendInput) for two engines named in parallel calls can interleave their keys. A session on one engine never does.
+- [ ] **What the session remembers follows the session's engine.** The game window found after `enter_play` and the
+      consent asked before an OS-level capture belong to the session's engine, not to the one a call names with
+      `engine`.
+- [ ] **`aker-mcp blender` on macOS and Linux**: the folders it searches for Blender, written, never run there.
 
 ### Unreal Editor (`plugs/unreal`)
 
