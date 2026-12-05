@@ -295,6 +295,12 @@ const exportedScript = json((await call('call_method', {
   args: [scriptPath, { seed: 42, include_exports: true }],
 })).text)?.result;
 const scriptSource = existsSync(scriptPath) ? readFileSync(scriptPath, 'utf8') : '';
+
+// Blender's mathutils.noise.seed_set(0) seeds from the clock: a script seeded with 0 would not rebuild the same twice.
+const zeroSeedPath = join(work, 'zero_seed.py');
+const zeroSeed = await call('call_method', { engine: 'kit-a', target: '/Scene', method: 'export_script', args: [zeroSeedPath, { seed: 0 }] });
+check('export_script refuses seed 0, which Blender takes as "seed from the clock", and writes no script',
+  zeroSeed.error && /clock/i.test(zeroSeed.text) && !existsSync(zeroSeedPath), zeroSeed.text);
 check('export_script writes standalone deterministic rebuild script (including mathutils.noise.seed_set)',
   exportedScript?.self_contained === true && exportedScript?.seed === 42
   && scriptSource.includes('mathutils.noise.seed_set(SEED)') && scriptSource.includes('sys.dont_write_bytecode = True'),

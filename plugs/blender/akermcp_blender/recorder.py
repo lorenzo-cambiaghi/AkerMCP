@@ -71,6 +71,12 @@ class SessionRecorder:
         allow_blend_base = bool(opts.get("allow_blend_base", False))
         include_exports = bool(opts.get("include_exports", True))
         seed = int(opts.get("seed", self.seed))
+        if seed == 0:
+            # mathutils.noise.seed_set(0) does not seed with 0: Blender takes it as "seed from the clock".
+            raise RequestError(
+                "seed 0 is not a fixed seed in Blender: mathutils.noise.seed_set(0) seeds from the clock, so the script "
+                f"would not rebuild the same scene twice. Pass another seed; the session's is {self.seed}."
+            )
 
         if self.blend_base and not allow_blend_base:
             raise RequestError(
