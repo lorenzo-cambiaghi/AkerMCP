@@ -1,4 +1,4 @@
-# AkerMCP for Unity (v1.8.0)
+# AkerMCP for Unity (v1.9.0)
 
 The Unity plugin of [AkerMCP](https://github.com/lorenzo-cambiaghi/AkerMCP), as a Unity Package Manager
 package. Open **Window > AkerMcp** and click **Connect** next to your AI client.
