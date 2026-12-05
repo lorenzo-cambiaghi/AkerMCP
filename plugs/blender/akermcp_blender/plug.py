@@ -959,7 +959,7 @@ class BlenderEngine:
         project = os.path.dirname(bpy.data.filepath) if bpy.data.filepath else None
         return {
             "engine": "Blender", "version": bpy.app.version_string, "language": "python",
-            "capabilities": ["execute", "capture", "play", "selection", "scene_files"],
+            "capabilities": ["execute", "capture", "capture_options", "play", "selection", "scene_files"],
             "project": project, "window": "Blender", "pid": os.getpid(),
         }
 

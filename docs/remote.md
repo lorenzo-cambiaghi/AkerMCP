@@ -109,7 +109,8 @@ error that names the fields it needs, and the plug may send it again.
 | (always) | `scene.*`, `node.*` |
 | `execute` | `execute`, `evaluate` |
 | `evaluate` | `evaluate` alone: probes without code. The server's `execute` then answers that the engine runs no code. |
-| `capture` | `capture` (optional `focus_object`, `view_transform`, `render_engine`, `width`, `height`, `samples`, `camera`, `transparent`) |
+| `capture` | `capture` with `view` |
+| `capture_options` | `capture` also takes `focus_object` (frame that object), `view_transform`, `render_engine`, `width`, `height`, `samples`, `camera`, `transparent` and `full_resolution`, and puts the scene's settings back afterwards. Without it the bridge sends `view` alone and refuses `focus_object`, rather than pass on a picture that was never framed. |
 | `play` | `play.state`, `play.enter`, `play.exit`, `play.pause`, `play.step` |
 | `input` | `input.send` |
 | `selection` | `editor.selection.get`, `editor.selection.set` |

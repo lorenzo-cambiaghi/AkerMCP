@@ -186,6 +186,13 @@ namespace AkerMcp.Loopback
             check("remote take_screenshot: the plug's capture comes back as an image",
                 !shot.IsError && shot.Content.Any(c => c.Type == "image"), shot.IsError ? shot.Content[0].Text : "");
 
+            // A plug without capture_options (three.js, Unreal, C++) ignores fields it does not know: asked to frame an
+            // object, it would send back the view as it is. The bridge refuses focus_object there and never passes it on.
+            var framedRemote = await reg.CallTool(JsonSerializer.SerializeToElement(new { name = "take_screenshot", arguments = new { focus_object = "/Player" } }), CancellationToken.None);
+            check("remote take_screenshot: focus_object on a plug without capture_options is refused, never sent as a plain capture",
+                framedRemote.IsError && !plug.Captures().Contains("focus_object"),
+                $"{(framedRemote.Content.Count > 0 ? framedRemote.Content[0].Text : "")} | captures: {plug.Captures()}");
+
             var info = await Tool("engine_status", new { });
             check("remote engine_status: the engine and the language its execute takes",
                 info.Contains("FakePlug") && info.Contains("\"executeLanguage\":\"javascript\""), info);
@@ -406,7 +413,11 @@ namespace AkerMcp.Loopback
             private readonly SemaphoreSlim _send = new SemaphoreSlim(1, 1);
             private readonly List<string> _pressed = new List<string>();
             private readonly Dictionary<string, byte[]> _sprites = new Dictionary<string, byte[]>();
+            private readonly List<string> _captures = new List<string>();
             private double _y = 2;
+
+            /// <summary>The params of every capture the plug was asked for, as JSON.</summary>
+            public string Captures() { lock (_captures) return string.Join(" | ", _captures); }
 
             public bool Connected => _socket.State == WebSocketState.Open;
             public string? LastSet(string property) { lock (_sets) return _sets.TryGetValue(property, out var v) ? v : null; }
@@ -553,6 +564,7 @@ namespace AkerMcp.Loopback
                             var other => new { error = $"ReferenceError: {other!.Split('(')[0]} is not defined" },
                         }).ToArray();
                     case "capture":
+                        lock (_captures) _captures.Add(p.ValueKind == JsonValueKind.Undefined ? "" : p.GetRawText());
                         return new { mime = "image/png", data = Convert.ToBase64String(TinyPng()) };
                     case "play.state": return new { isPlaying = Playing };
                     case "play.enter": Playing = true; return new { isPlaying = true };

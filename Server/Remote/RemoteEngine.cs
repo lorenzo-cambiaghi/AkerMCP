@@ -64,7 +64,8 @@ namespace AkerMcp.Server.Remote
         protected override ICodeExecutor? CreateCodeExecutor() =>
             _hello.HasProbes ? new RemoteCodeExecutor(_session, _hello) : null;
         protected override IScreenCapture? CreateScreenCapture() =>
-            _overrides?.Capture ?? (_hello.Has("capture") ? new RemoteScreenCapture(_session) : null);
+            _overrides?.Capture ?? (!_hello.Has("capture") ? null
+                : _hello.Has("capture_options") ? new RemoteOptionsScreenCapture(_session) : new RemoteScreenCapture(_session));
         protected override IPlayModeController? CreatePlayModeController() =>
             _hello.Has("play") ? new RemotePlayModeController(_session, _overrides?.ReleaseInput) : null;
         protected override IInputSimulator? CreateInputSimulator() =>
@@ -370,13 +371,31 @@ namespace AkerMcp.Server.Remote
         };
     }
 
-    internal sealed class RemoteScreenCapture : IScreenCapture, IScreenCaptureWithOptions
+    internal class RemoteScreenCapture : IScreenCapture
     {
-        private readonly RemoteSession _session;
+        protected readonly RemoteSession _session;
         public RemoteScreenCapture(RemoteSession session) => _session = session;
 
         public (byte[] bytes, string contentType)? CaptureView(string viewType) =>
             Decode(_session.CallSync("capture", new { view = viewType }, RemoteTimeouts.Capture));
+
+        protected static (byte[] bytes, string contentType)? Decode(JsonElement r)
+        {
+            if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.String)
+                return null;
+            var mime = r.TryGetProperty("mime", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "image/png";
+            return (Convert.FromBase64String(data.GetString()!), mime);
+        }
+    }
+
+    /// <summary>
+    /// The capture of a plug that declares <c>capture_options</c>: it frames focus_object and applies the render
+    /// overrides itself. A plug without it gets <c>capture</c> with the view alone, so focus_object is refused rather
+    /// than answered with a view that was never framed (Unreal, three.js and C++ ignore fields they do not know).
+    /// </summary>
+    internal sealed class RemoteOptionsScreenCapture : RemoteScreenCapture, IScreenCaptureWithOptions
+    {
+        public RemoteOptionsScreenCapture(RemoteSession session) : base(session) { }
 
         public (byte[] bytes, string contentType)? CaptureView(ScreenCaptureOptions options)
         {
@@ -391,14 +410,6 @@ namespace AkerMcp.Server.Remote
             if (options.Transparent.HasValue) payload["transparent"] = options.Transparent.Value;
             if (options.FullResolution == true) payload["full_resolution"] = true;
             return Decode(_session.CallSync("capture", payload, RemoteTimeouts.Capture));
-        }
-
-        private static (byte[] bytes, string contentType)? Decode(JsonElement r)
-        {
-            if (r.ValueKind != JsonValueKind.Object || !r.TryGetProperty("data", out var data) || data.ValueKind != JsonValueKind.String)
-                return null;
-            var mime = r.TryGetProperty("mime", out var m) && m.ValueKind == JsonValueKind.String ? m.GetString()! : "image/png";
-            return (Convert.FromBase64String(data.GetString()!), mime);
         }
     }
 
