@@ -1227,11 +1227,23 @@ namespace AkerMcp.Loopback
                 && listed.Contains($"\"protocolVersion\":\"{IpcConstants.ProtocolVersion}\"")
                 && listed.Contains("\"Blender\""), listed);
 
-            // Multi-agent safety: with two engines running and no session pin, omitting `engine` refuses instead of guessing,
-            // while passing `engine` per call routes directly to each instance without mutating the session pin.
-            var ambiguous = await Call(reg, "query", new { name_pattern = "*" });
-            Check("with two engines running and no pin, omitting 'engine' fails instead of silently picking one",
-                ambiguous.IsError && Text(ambiguous).Contains("Multiple engines are running"), Text(ambiguous));
+            // A second editor opening does not take the session over: a call without `engine` stays on the one the session
+            // connected to first. Passing `engine` reaches either one without touching the session pin.
+            var staysOnFirst = await Call(reg, "get_console_logs", new { count = 1 });
+            var whoAnswers = Text(await Call(reg, "engine_status", new { }));
+            Check("a second engine opening does not take the session over: a call without 'engine' stays on the first",
+                !staysOnFirst.IsError && ConnectedName(whoAnswers) == "Loopback", Text(staysOnFirst) + " | " + whoAnswers);
+
+            // A session connected to nothing yet, with two engines running, has nothing to stay on (a server started with
+            // two editors already open): it does not pick one, and a call without `engine` fails and lists them.
+            using (var fresh = new EngineConnection())
+            {
+                var freshConnected = await fresh.TryDiscoverAndConnect(cts.Token);
+                var ambiguous = await Call(new ToolRegistry(fresh), "query", new { name_pattern = "*" });
+                Check("with two engines running and nothing connected yet, none is picked and omitting 'engine' fails",
+                    !freshConnected && ambiguous.IsError && Text(ambiguous).Contains("Multiple engines are running"),
+                    $"connected={freshConnected} | {Text(ambiguous)}");
+            }
             var toZebra = await Call(reg, "get_console_logs", new { engine = "ZebraGame", count = 5 });
             var toLoopback = await Call(reg, "get_console_logs", new { engine = "LoopbackGame", count = 5 });
             var afterPerCall = Text(await Call(reg, "engine_status", new { }));
@@ -1337,6 +1349,22 @@ namespace AkerMcp.Loopback
 
             await Call(reg, "engine_status", new { engine = "" });
             Check("unpinning connects again", await engine.WaitForConnection(10_000, cts.Token));
+
+            // Unpinned, the session stays on its engine through a reload, even with another one listed first and
+            // answering while it is down: the reconnect that used to move a session to another editor without a word.
+            await Call(reg, "engine_status", new { engine = "zebragame" });
+            await engine.WaitForConnection(10_000, cts.Token);
+            await Call(reg, "engine_status", new { engine = "" });
+            other.Stop();
+            await Task.Delay(1000);   // the retry loop runs every 250 ms here: four chances to move to Loopback
+            var stayedDown = !engine.IsConnected;
+            var duringReload = Text(await Call(reg, "engine_status", new { }));
+            other.Start();
+            await engine.WaitForConnection(10_000, cts.Token);
+            var afterReload = Text(await Call(reg, "engine_status", new { }));
+            Check("unpinned, a reload brings the session back to its own engine, not to the one listed first",
+                stayedDown && duringReload.Contains("Staying on") && ConnectedName(afterReload) == "Zebra",
+                $"down={stayedDown} | {duringReload} -> {afterReload}");
 
             try { other.Stop(); } catch { }
             Cleanup(fake, cts);

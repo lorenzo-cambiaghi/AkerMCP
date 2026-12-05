@@ -126,10 +126,14 @@ check('aker-mcp blender starts two isolated headless instances (kit-a, kit-b) wi
   JSON.stringify(statusObj) + '\nA: ' + instA.out.slice(-8).join('\n') + '\nB: ' + instB.out.slice(-8).join('\n'));
 if (!(statusObj?.available ?? []).some((x) => x.project === 'kit-a')) finish();
 
-// 2. Multi-agent ambiguity guard & concurrent per-call `engine` isolation
+// 2. A call without `engine`, and concurrent per-call `engine` isolation. Without it the call goes to the session's
+// Blender, the one the server connected to first; if both came up before it connected to either, it has none and the
+// call fails instead of guessing. Which of the two happened depends on start-up timing, so the check follows the server.
+const sessionBlender = json((await call('engine_status')).text)?.connected?.project ?? null;
 const amb = await call('query', { name_pattern: '*' });
-check('omitting engine when two Blenders run fails loudly instead of guessing',
-  amb.error && amb.text.includes('Multiple engines are running'), amb.text);
+check('without engine, a call goes to the session\'s Blender, or fails instead of guessing when it has none',
+  sessionBlender ? !amb.error : (amb.error && amb.text.includes('Multiple engines are running')),
+  `session=${sessionBlender} | ${amb.text.slice(0, 300)}`);
 
 const [cA, cB] = await Promise.all([
   call('create', { engine: 'kit-a', type: 'Cube', name: 'TileGrass' }),

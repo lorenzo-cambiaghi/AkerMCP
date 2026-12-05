@@ -180,12 +180,23 @@ namespace AkerMcp.Server
                               "or the plugin is restarting). It is retried in the background; call engine_status again."
                             : $"Not connected: nothing matching '{pinned}' (engine, pid, label or pipe) is running. " +
                               SupportedEngines.LauncherHint(pinned) + " Or unpin with an empty string.")
-                        : "Not connected: no engine plugin is running. " + SupportedEngines.LauncherHint(null))
+                        : _primaryEngine.LiveSessionEngine is { } staying
+                            ? $"Staying on {staying}, this session's engine, which runs but did not answer yet (a domain " +
+                              "reload, or its plugin restarting). It is retried in the background; pass engine on a call " +
+                              "to reach another, or pin one."
+                            : available.Count > 1
+                                ? "More than one engine is running and this session is not connected to one: pass engine: " +
+                                  "\"<name|pid>\" on each tool call, or pin one here by pid or project."
+                                : available.Count == 1
+                                    ? $"Not connected yet: {available[0]} is running and is connected in the background; call engine_status again in a moment."
+                                    : "Not connected: no engine plugin is running. " + SupportedEngines.LauncherHint(null))
                     : matching.Count > 1
                         // Two editors of one engine: a name pin cannot choose between them, and a reconnect
                         // may land on the other one.
                         ? (pinned == null
-                            ? "More than one engine is running and none is pinned: pass engine: \"<name|pid>\" on every tool call (recommended for multi-agent sessions), or pin one by pid or project."
+                            ? $"More than one engine is running: a call without 'engine' goes to {now}, the one this " +
+                              "session connected to first, also after a reconnect. Pass engine: \"<name|pid>\" on a call " +
+                              "to reach another (recommended for multi-agent sessions), or pin one by pid or project."
                             : $"'{pinned}' matches {matching.Count} running editors: pass a unique label or pid in 'engine' per call, or pin by pid/project.")
                         : null,
             };

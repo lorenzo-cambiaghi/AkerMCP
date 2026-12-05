@@ -13,8 +13,9 @@ namespace AkerMcp.Server
     /// Multiple agents often share one MCP server process. Relying on one mutable session-wide pin lets two agents
     /// steal each other's Blender or editor instance. Passing <c>engine</c> (label, pid, engine name, or pipe) on a
     /// call routes that call through a dedicated pooled connection without mutating the primary connection's pin.
-    /// Omitting <c>engine</c> uses the primary connection when it is pinned or when at most one engine is running; if
-    /// multiple engines are running with no pin, the call fails loudly instead of guessing.
+    /// Omitting <c>engine</c> uses the primary connection, the session's engine: the one pinned, or else the one it
+    /// connected to first, which every reconnect goes back to. Only when nothing is pinned or connected yet and several
+    /// engines run does the call fail, instead of guessing.
     /// </para>
     /// </summary>
     public sealed class EngineConnectionPool : IDisposable
@@ -35,8 +36,9 @@ namespace AkerMcp.Server
 
             if (requested == null)
             {
-                // Single-engine sessions (or sessions explicitly pinned via engine_status / AKER_MCP_ENGINE) use primary.
-                if (_primary.PinnedEngine != null)
+                // The session's engine: pinned (engine_status, AKER_MCP_ENGINE), or the one it connected to first while
+                // that one runs, also when a second editor opens later or it is reloading right now.
+                if (_primary.PinnedEngine != null || _primary.LiveSessionEngine != null)
                     return (_primary, null);
 
                 var running = EngineConnection.DiscoverEngines();
@@ -44,9 +46,9 @@ namespace AkerMcp.Server
                     return (_primary, null);
 
                 return (null,
-                    $"Multiple engines are running ({FormatEngines(running)}) and no 'engine' was specified on this call. " +
-                    "Pass engine: \"<name|pid>\" on each call (recommended when multiple agents share one MCP server), " +
-                    "or pin one for this session with engine_status.");
+                    $"Multiple engines are running ({FormatEngines(running)}), this session is not connected to one yet, " +
+                    "and no 'engine' was specified on this call. Pass engine: \"<name|pid>\" on the call, or pin one for " +
+                    "this session with engine_status.");
             }
 
             var available = EngineConnection.DiscoverEngines();

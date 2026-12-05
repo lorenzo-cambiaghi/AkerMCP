@@ -244,7 +244,8 @@ namespace AkerMcp.Server
                 "Server version, supported engines, connected engine, and all running instances. " +
                 "In multi-agent or multi-engine sessions, pass the instance label or pid via the optional " +
                 "'engine' parameter on each tool call instead of mutating the global session pin. " +
-                "Passing 'engine' here sets the session default pin (empty string unpins).",
+                "Passing 'engine' here sets the session default pin (empty string unpins). Unpinned, calls " +
+                "without 'engine' stay on the engine the session connected to first.",
 
             ["list_windows"] =
                 "Visible top-level windows on the machine running the server: title, process name, " +

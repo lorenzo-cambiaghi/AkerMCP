@@ -94,7 +94,10 @@ namespace AkerMcp.Server
                     ? "pipe:" + matching[0].Pipe.ToLowerInvariant()
                     : "target:" + target!.Trim().ToLowerInvariant();
             }
-            return _primaryEngine.ConnectedEngine is { } connected ? "pipe:" + connected.Pipe.ToLowerInvariant() : "session";
+            // While the session's engine reloads, its calls still wait with those that name it.
+            return (_primaryEngine.ConnectedEngine ?? _primaryEngine.LiveSessionEngine) is { } session
+                ? "pipe:" + session.Pipe.ToLowerInvariant()
+                : "session";
         }
 
         /// <summary>

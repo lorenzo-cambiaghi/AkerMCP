@@ -123,6 +123,19 @@ namespace AkerMcp.Server
         public string? PinnedEngine { get; set; } =
             Environment.GetEnvironmentVariable("AKER_MCP_ENGINE") is { Length: > 0 } pinned ? pinned : null;
 
+        private EngineIdentity? _sessionEngine;
+
+        /// <summary>
+        /// The engine this connection last connected to, kept across disconnects: with no pin, every reconnect goes back
+        /// to it while its process runs, so a second editor opened later, or one that sorts first, never takes over the
+        /// session. Null before the first connection, and again once that engine's process has exited.
+        /// </summary>
+        public EngineIdentity? SessionEngine => Volatile.Read(ref _sessionEngine);
+
+        /// <summary>The session's engine while its process runs, connected or reloading; null once it has exited.</summary>
+        public EngineIdentity? LiveSessionEngine =>
+            SessionEngine is { } s && (Current?.Engine == s || s.StillRunning()) ? s : null;
+
         /// <summary>An engine plugin that has announced itself in the discovery directory.</summary>
         public sealed class EngineIdentity
         {
@@ -135,6 +148,12 @@ namespace AkerMcp.Server
             public string? ProjectPath { get; set; }
             /// <summary>The language execute takes when it is not C# (an engine bridged by `aker-mcp remote`); null for C#.</summary>
             public string? Language { get; set; }
+            /// <summary>When the announcing process started, as its lock file says: tells a recycled pid apart.</summary>
+            public string? StartTime { get; set; }
+
+            /// <summary>Whether the process that announced this engine still runs (its pid, not recycled).</summary>
+            public bool StillRunning() =>
+                LockFileStore.IsOwnerAlive(new EngineLockInfo { Pid = Pid, StartTime = StartTime }, out _);
 
             /// <summary>Whether a pin names this engine: by engine name, by pid, by project/label name, or by pipe name.</summary>
             public bool Is(string? pin)
@@ -168,6 +187,7 @@ namespace AkerMcp.Server
                 Project = string.IsNullOrWhiteSpace(info.Project) ? null : info.Project,
                 ProjectPath = string.IsNullOrWhiteSpace(info.ProjectPath) ? null : info.ProjectPath,
                 Language = string.IsNullOrWhiteSpace(info.Language) ? null : info.Language,
+                StartTime = info.StartTime,
             });
 
             // Stable order, and NOT the filesystem's: "whoever sorts first alphabetically" is an
@@ -263,11 +283,42 @@ namespace AkerMcp.Server
                             "Pin by pid or project to choose.");
                     candidates = matching;
                 }
-                else if (candidates.Count > 1)
+                else
                 {
-                    StdioTransport.LogInfo(
-                        $"{candidates.Count} engines available [{DescribeAll(candidates)}] and none pinned: " +
-                        "taking the first. Pin one with AKER_MCP_ENGINE or the engine_status tool.");
+                    // ⚠️ No pin: the session stays on the engine it connected to first. Taking "the first" again on a
+                    // reconnect is how a domain reload used to move a session to another editor without a word; and
+                    // while the session's engine reloads, its pipe does not answer, so trying the others next would
+                    // land on one of them all the same.
+                    var session = SessionEngine;
+                    if (session != null)
+                    {
+                        var same = candidates.FindAll(c => string.Equals(c.Pipe, session.Pipe, StringComparison.OrdinalIgnoreCase));
+                        if (same.Count > 0)
+                        {
+                            candidates = same;
+                        }
+                        else if (session.StillRunning())
+                        {
+                            StdioTransport.LogInfo(
+                                $"Staying on {session}, which runs but is not listening yet (a domain reload, or its plugin " +
+                                $"restarting), rather than moving to [{DescribeAll(candidates)}].");
+                            return false;
+                        }
+                        else
+                        {
+                            StdioTransport.LogInfo($"{session} has exited: the session's engine is chosen again.");
+                            Volatile.Write(ref _sessionEngine, null);
+                            session = null;
+                        }
+                    }
+                    // Nothing chosen yet and several to choose from: which one answers is not this server's guess.
+                    if (session == null && candidates.Count > 1)
+                    {
+                        StdioTransport.LogInfo(
+                            $"{candidates.Count} engines available [{DescribeAll(candidates)}] and none chosen: staying " +
+                            "disconnected. Pass 'engine' on a call, or pin one with AKER_MCP_ENGINE or engine_status.");
+                        return false;
+                    }
                 }
 
                 foreach (var candidate in candidates)
@@ -278,6 +329,7 @@ namespace AkerMcp.Server
                     if (connection == null) continue;
 
                     Volatile.Write(ref _connection, connection);
+                    Volatile.Write(ref _sessionEngine, candidate);
 
                     // Each task is bound to ITS connection: whatever it does when it ends, it does to that one.
                     var lifetime = connection.Lifetime.Token;

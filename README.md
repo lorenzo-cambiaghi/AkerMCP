@@ -113,7 +113,8 @@ The AI client starts the server; it only needs to know where the server is, and 
 - every option of `setup` (`--client`, `--profile core|standard|full`, `--launcher`, `--dry-run`, `--uninstall`) and what `doctor` checks;
 - the entries to write by hand for each client, including running the server from a checkout of this repository.
 
-With more than one editor open, ask the AI to call `engine_status` and pin one by `pid` or project name.
+With more than one editor open, the AI stays on the one it connected to first, also after a reload. It reaches another
+by passing `engine` (a name, a pid or a `--name` label) on a call, or pins one with `engine_status`.
 
 **Updating:** in Unity, **Check for updates** finds a new release and **Update to v…** imports it; then **Update** next to each AI client moves it to the matching server. An `npx` entry follows new releases by itself. Godot, Stride and the rest: [Updating](docs/setup.md#updating).
 
